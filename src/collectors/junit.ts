@@ -1,4 +1,4 @@
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import type { Issue } from '../gates/newIssues.js';
 
 export interface ArchitectureReport {
@@ -26,6 +26,8 @@ const parser = new XMLParser({
 export function parseArchitectureTests(
   xml: string, locate: (qualifiedName: string, fileName: string) => string,
 ): ArchitectureReport {
+  const valid = XMLValidator.validate(xml);
+  if (valid !== true) throw new Error(`XML が壊れています: ${valid.err.msg}`);
   const doc = parser.parse(xml) as { testsuite?: { testcase?: TestCase[] }[]; testsuites?: { testsuite?: { testcase?: TestCase[] }[] } };
   const suites = doc.testsuite ?? doc.testsuites?.testsuite;
   if (!suites) throw new Error('JUnit の XML の形ではありません');

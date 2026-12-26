@@ -3,9 +3,10 @@
 AI がコーディングする前提で、変更ごとに品質を測り、合否を返すコマンドラインツールです。
 テストや解析の実行は既存ツールに任せ、そのレポートを読んで「変更した箇所」だけを判定します。
 
-変更ごとに次の 4 つを判定します。
+変更ごとに次の 5 つを判定します。
 
 - **変更行のブランチカバレッジ:** JaCoCo と Vitest のレポートを読みます。
+- **変更行のミューテーションスコア:** StrykerJS と PIT のレポートを読みます。
 - **静的解析の新規指摘:** SARIF 2.1.0 形式のレポート(ESLint、SpotBugs など)を読みます。
 - **アーキテクチャ規則の新規違反:** dependency-cruiser の JSON と、ArchUnit、Spring Modulith のテスト結果を読みます。
 - **テスト弱体化:** 変更前後のテストコード(Vitest、Playwright、JUnit)を比べます。レポートは使いません。
@@ -41,6 +42,27 @@ node <quality-meter の場所>/dist/cli.js requirements --base origin/main
 - 静的解析の指摘は、規則、ファイル、該当行の内容で見分けます。行がずれたりファイルを改名したりしても、新規には数えません。
 - `eslint-disable` などで抑制した指摘も、レポートに残っていれば新規に数えます。
 - 深刻度の点数(`security-severity`)が 7.0 以上の指摘は、`error` として扱います。
+
+### ミューテーションスコア
+
+テストが見つけた変異の数を、変更行にある変異の数で割った値です。
+
+- テストが実行していない行の変異も、見つけられなかったものとして数えます。
+- `critical` に書いた重要ロジックは、別に計算して高い基準(`criticalMin`)で判定します。重要ロジックは人が指定します。
+- コンパイルできない変異は数えません。意味が変わらない変異は、例外に理由を書いて分母から外せます。
+- 変更したソースが対象に入っていなければ、測定不能とします。
+
+時間がかかるため、変更したソースに絞って実行します。何も出力されなければ、実行は不要です。
+
+```bash
+qm() { node <quality-meter の場所>/dist/cli.js "$@"; }
+
+classes=$(qm mutation-targets --base origin/main --project backend)
+[ -z "$classes" ] || (cd backend && mvn test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses="$classes")
+
+files=$(qm mutation-targets --base origin/main --project frontend)
+[ -z "$files" ] || (cd frontend && npx stryker run --mutate "$files")
+```
 
 ### アーキテクチャ規則
 
@@ -94,6 +116,8 @@ feature: ORDER
 ## 対象アプリ側の準備
 
 - **Vitest:** `coverage.reporter` に `json` を加え、`coverage.include` を必ず設定します。設定しないと、どのテストからも読み込まれないファイルがレポートに現れません。
+- **StrykerJS:** `json` レポーターを使います。
+- **PIT:** `outputFormats` に `XML` を指定します。`targetClasses` を pom.xml に書くと、コマンドで絞れなくなります。
 - **ESLint:** `@microsoft/eslint-formatter-sarif` で出力します。指摘があると終了コードが 1 になるため、CI では続けて判定が動くようにします。
 - **SpotBugs:** Maven プラグインの `sarifOutput` を有効にします。
 - **JaCoCo:** `report` ゴールで XML を出します。複数モジュールでは、`coverage` にレポートを並べます。

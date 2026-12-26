@@ -4,12 +4,16 @@ projects:
   frontend:
     root: frontend
     coverage: { format: vitest-json, path: coverage/coverage-final.json }
+    mutation: { format: stryker-json, path: reports/mutation/mutation.json }
+    critical: [src/quantity.ts]
     sarif: [reports/eslint.sarif]
     architecture: { format: depcruise-json, path: reports/depcruise.json, rules: [no-circular, logic-not-to-vue] }
     tests: ["src/**/*.spec.ts", "e2e/**/*.spec.ts"]
   backend:
     root: backend
     coverage: { format: jacoco-xml, path: target/site/jacoco/jacoco.xml }
+    mutation: { format: pit-xml, path: target/pit-reports/mutations.xml }
+    critical: [src/main/java/com/example/order/OrderPolicy.java]
     sarif: [target/spotbugsSarif.json]
     architecture:
       format: junit-xml
@@ -22,9 +26,10 @@ requirements:
   reports: [frontend/reports/playwright.json]
 gates:
   branchCoverage: { min: 80 }
+  mutationScore: { min: 70, criticalMin: 90 }
   staticAnalysis: { maxNew: 0, severity: error }
   architecture: { maxNew: 0 }
   testWeakening: { maxUnexplained: 0 }
   requirements: { min: 100 }
-# 設定ファイルと自動生成コードは、分岐を測る意味がないため外す
-exclude: ["**/*.config.ts", "**/generated/**"]
+# 設定、起動だけのファイル、自動生成コードは、測る意味がないため外す
+exclude: ["**/*.config.ts", "frontend/src/main.ts", "**/generated/**"]

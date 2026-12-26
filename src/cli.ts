@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { BASELINE_FILE, entriesOf, formatBaseline } from './baseline.js';
-import { check, collectBaseline } from './check.js';
+import { check, collectBaseline, mutationTargets } from './check.js';
 import { Git } from './git.js';
 import { toMarkdown } from './report.js';
 import { checkRequirements } from './requirements.js';
@@ -12,6 +12,8 @@ import { UsageError } from './types.js';
 const USAGE = `使い方: qm check --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
         qm requirements --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
                       全 E2E テストの結果から、要件充足率を判定する
+        qm mutation-targets --base <ブランチかコミット> --project <名前>
+                      変更したソースを、PIT の targetClasses か StrykerJS の --mutate に渡す形で出す
         qm baseline   いまある静的解析の指摘とアーキテクチャ規則の違反を、既存のものとして記録する
 
 終了コード: 0 = 合格、1 = 不合格(測定不能を含む)、2 = 設定や実行の誤り`;
@@ -22,6 +24,7 @@ function main(argv: string[]): number {
     allowPositionals: true,
     options: {
       base: { type: 'string' },
+      project: { type: 'string' },
       json: { type: 'string' },
       markdown: { type: 'string' },
       help: { type: 'boolean' },
@@ -36,6 +39,10 @@ function main(argv: string[]): number {
     writeFileSync(path.join(new Git(process.cwd()).root, BASELINE_FILE), formatBaseline(baseline));
     const count = entriesOf(baseline).reduce((sum, e) => sum + e.count, 0);
     console.log(`既存の指摘と違反 ${count} 件を ${BASELINE_FILE} に記録しました。取り込むには人の承認が必要です`);
+    return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'mutation-targets' && values.base && values.project) {
+    console.log(mutationTargets(process.cwd(), values.base, values.project));
     return 0;
   }
   const judge = { check, requirements: checkRequirements }[positionals[0] ?? ''];

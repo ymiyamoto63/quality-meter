@@ -31,10 +31,10 @@ export interface Finding {
 }
 
 export interface GateResult {
-  id: 'branchCoverage' | 'staticAnalysis' | 'architecture' | 'testWeakening' | 'specification' | 'requirements';
+  id: 'branchCoverage' | 'staticAnalysis' | 'architecture' | 'testWeakening' | 'specification' | 'requirements' | 'mutationScore';
   project: string;
   status: GateStatus;
-  /** branchCoverage と requirements は小数第1位で切り捨てた百分率、ほかは例外を除いた件数。 */
+  /** branchCoverage、mutationScore、requirements は小数第1位で切り捨てた百分率、ほかは例外を除いた件数。 */
   value?: number;
   threshold: number;
   covered?: number;

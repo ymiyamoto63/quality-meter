@@ -3,7 +3,7 @@ import type { Finding, GateResult } from '../types.js';
 
 /** 承認済みの例外を除いた件数で合否を決める。除いた分も、見えるように結果へ残す。 */
 export function settle(
-  common: Pick<GateResult, 'project' | 'threshold'> & { id: Exclude<GateResult['id'], 'branchCoverage' | 'requirements'> },
+  common: Pick<GateResult, 'project' | 'threshold'> & { id: Exclude<GateResult['id'], 'branchCoverage' | 'requirements' | 'mutationScore'> },
   detected: Finding[],
   exempt: Exempt,
   reason: (count: number) => string,
