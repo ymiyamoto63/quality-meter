@@ -132,8 +132,10 @@ h2{break-after:avoid}
 .verdict,.note,.guide,.row{break-inside:avoid}
 .verdict{padding:24px}
 .emblem{width:104px;height:104px}
-.media{grid-template-columns:minmax(0,1fr)}
-figure img{max-height:95mm;width:auto;max-width:100%}
+.media{grid-template-columns:minmax(0,1fr);gap:4px}
+.evidence>p{break-after:avoid}
+.shown{margin-top:6px}
+figure img{max-height:70mm;width:auto;max-width:100%}
 .technical{break-before:page}
 .scroll{overflow:visible}table{min-width:0}
 }
