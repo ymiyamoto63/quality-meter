@@ -11,7 +11,7 @@ inputs:
     description: 要件ごとの証跡、目録、レポートを書く空のフォルダー。command が requirements のときだけ使える
     default: ''
   classpath:
-    description: verification で、重要ロジックの証明を JBMC で実行するときの、コンパイル済みのクラスの場所(: 区切り)。結果は verification/jbmc に書く。Ubuntu のランナーで使える
+    description: verification で、重要ロジックの証明を JBMC で実行するときの、コンパイル済みのクラスの場所(コロン区切り)。結果は verification/jbmc に書く。Ubuntu のランナーで使える
     default: ''
   history:
     description: 推移の記録のファイル。trends では 1 件を加え、ほかでは承認者向けのレポートに推移を添える
