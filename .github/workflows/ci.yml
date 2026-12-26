@@ -61,6 +61,22 @@ jobs:
           java-version: 25
           cache: maven
       - run: mvn -B -ntp test spotbugs:spotbugs
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Copy the sample app into a repository of its own
+        working-directory: .
+        run: |
+          mkdir tool && git archive HEAD | tar -x -C tool
+          cp -r examples/sample-app/. .
+          rm -rf .git && git init -q
+          git -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m base
+      - uses: ./tool
+        with:
+          command: verification
+          classpath: backend/target/test-classes:backend/target/classes
+          report-name: verification-report
+      - run: node "$GITHUB_WORKSPACE/tool/dist/cli.js" verification | grep 'プログラムの証明 1 件'
 
   action:
     runs-on: ubuntu-latest

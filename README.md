@@ -178,11 +178,50 @@ node <quality-meter の場所>/dist/cli.js trends --history history.jsonl --html
 - `check` と `requirements` に `--history` を付けると、承認者向けのレポートに推移を添えます。リリースの判定に使えます。
 - GitHub Actions では `command: trends` と `history: <記録のファイル>` を付けます。加えた記録の保管は、呼び出す側の手順で行ってください。
 
+## 形式検証の網羅性
+
+人が重要と指定した処理について、いつも成り立つべき性質を、どこまで確かめたかを示します。1 つの割合にはまとめません。設定の `verification` に、重要ロジックのファイルと、検証の結果を書きます。
+
+```yaml
+verification:
+  logic: quality-meter-logic.yml
+  reports:
+    - { format: jbmc-json, path: "verification/jbmc/*.json" }
+    - { format: alloy-receipt, path: verification/alloy/receipt.json }
+    - { format: junit-xml, path: "backend/target/surefire-reports/TEST-*PropertyTest.xml" }
+```
+
+| 方法(`by`) | 道具 | 分かること |
+| --- | --- | --- |
+| `code-proof` | [JBMC](https://www.cprover.org/jbmc/) | プログラムそのものが、すべての入力で性質を満たす |
+| `design-model` | [Alloy](https://alloytools.org/) | 設計の模型が、決めた大きさまでのすべての状態で性質を満たす |
+| `property-test` | jqwik、fast-check | 自動で作った多数の入力で性質を満たした。証明には数えない |
+
+重要ロジックは [examples/sample-app/quality-meter-logic.yml](examples/sample-app/quality-meter-logic.yml) の形で書きます。
+
+- `approved` は、人が重要と指定した日です。ない処理は「候補」として分けて示し、どの数にも、合否にも含めません。このファイルも CODEOWNERS で保護してください。
+- 確かめる方法がまだない性質も、`by` を省いて書きます。網羅性の分母に入ります。
+- `assumes` には、正しいとみなしただけの仮定を書きます。件数を示します。
+- 前提が矛盾していると、どんな性質も成り立ってしまいます。`code-proof` には `reached` を必ず書きます。同じ前提の後に `assert false` を置いた、失敗するはずの検証です。Alloy では、同じ模型のどれかのコマンドで例が見つかることを求めます。
+- 指定した処理に、反例、結果の欠落、前提の問題が 1 つでもあれば不合格です。まだ確かめていない性質は、不合格にせずに示します。
+
+```bash
+sudo apt-get install jbmc
+mvn test-compile
+node <quality-meter の場所>/dist/cli.js prove --classpath backend/target/test-classes:backend/target/classes --output verification/jbmc
+node <quality-meter の場所>/dist/cli.js verification --html verification.html
+```
+
+JBMC はコンパイル済みのクラスを読むため、Java 25 のコードをそのまま調べられます(5.95.1 で確認)。証明は、テストのフォルダーに引数を持つ static メソッドとして書きます。引数には、あり得るすべての値が入ります。
+
+- `Math` や `java.time` など JDK の中身は読まず、「何を返すか分からない」とみなします。このため、JDK に頼る処理では、正しくても反例が出ることがあります。向くのは、数の計算と条件分岐だけの処理です。日時、コレクション、ストリームを使う処理は、性質テストか設計の検証で確かめてください。
+- 繰り返しが `--unwind` の回数で終わることも確かめます。終わらなければ、証明とは数えません。
+
 ## 例外
 
 正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
 
-仕様書と、設定、記録、例外の 3 ファイルは、CODEOWNERS で人の承認を必須にしてください。
+仕様書と、設定、記録、例外、重要ロジックの 4 ファイルは、CODEOWNERS で人の承認を必須にしてください。
 
 ## 対象アプリ側の準備
 
@@ -210,6 +249,8 @@ node <quality-meter の場所>/dist/cli.js trends --history history.jsonl --html
 ```
 
 承認者向けのレポートも作り、実行結果の成果物に残します。ジョブの要約から開けます。`pdf: true` を付けると PDF も残します。題名には pull request の題名を使います。1 回の実行で複数回呼ぶときは、`report-name` を変えてください。
+
+形式検証の網羅性には、`command: verification` を付けます。`base` は要りません。`classpath: <クラスの場所>` も付けると、JBMC を入れて証明を実行し、結果を `verification/jbmc` に書きます。
 
 要件の判定と証跡には、`command: requirements` と `evidence: <出力先>` を付けます。証跡の保管は、呼び出す側の手順で行ってください。
 

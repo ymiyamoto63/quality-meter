@@ -15,6 +15,9 @@ import { addToHistory, readHistory } from './trends/history.js';
 import { toTrendHtml, trendMarkdown } from './trends/html.js';
 import { measureTrends, trendsConfig } from './trends/record.js';
 import { UsageError } from './types.js';
+import { prove } from './verification/prove.js';
+import { verify } from './verification/measure.js';
+import { toVerificationHtml, verificationMarkdown } from './verification/report.js';
 
 const USAGE = `使い方: qm check --base <ブランチかコミット> [出力の指定]
         qm requirements --base <ブランチかコミット> [出力の指定]
@@ -28,6 +31,10 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
                       構造の劣化、テストの不安定さ、デプロイの失敗と手戻りを測り、記録に 1 件加える
         qm trends --history <記録のファイル> [出力の指定]
                       記録の推移を出す
+        qm prove --classpath <クラスの場所> --output <出力先のフォルダー> [--unwind <繰り返しの上限>]
+                      重要ロジックの証明を JBMC で実行し、結果を書く。jbmc コマンドを使う
+        qm verification [出力の指定]
+                      重要ロジックを、形式検証でどこまで確かめたかを出す
 
 出力の指定(いくつでも組み合わせられる):
         --json <出力先>      ほかのツールで読むための結果
@@ -38,7 +45,7 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
         --history <記録>     承認者向けのレポートに、これまでの推移を添える(check、requirements)
         --title <題名>       承認者向けのレポートに出す変更の題名。省くと最新のコミットの件名
 
-終了コード: 0 = 合格、1 = 不合格(測定不能を含む。record では、測れなかった指標がある)、2 = 設定や実行の誤り`;
+終了コード: 0 = 合格、1 = 不合格(測定不能を含む。record では、測れなかった指標がある。verification では、指定した重要ロジックに反例か信頼できない結果がある)、2 = 設定や実行の誤り`;
 
 function main(argv: string[]): number {
   const { values, positionals } = parseArgs({
@@ -56,6 +63,9 @@ function main(argv: string[]): number {
       history: { type: 'string' },
       at: { type: 'string' },
       days: { type: 'string' },
+      classpath: { type: 'string' },
+      output: { type: 'string' },
+      unwind: { type: 'string' },
       help: { type: 'boolean' },
     },
   });
@@ -107,6 +117,23 @@ function main(argv: string[]): number {
     if (values.pdf) writePdf(toTrendHtml(records, about, { expanded: true }), values.pdf);
     console.log(trendMarkdown(records));
     return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'prove' && values.classpath && values.output) {
+    const unwind = Number(values.unwind ?? 10);
+    if (!Number.isInteger(unwind) || unwind < 1) throw new UsageError('--unwind は 1 以上の整数にしてください');
+    const names = prove(process.cwd(), { classpath: values.classpath, output: values.output, unwind });
+    console.log(`JBMC で ${names.length} 件を実行し、${values.output} に書きました。成否は qm verification で判定します`);
+    return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'verification') {
+    const found = verify(process.cwd());
+    const about = { app: new Git(process.cwd()).repositoryName(), title: values.title?.trim() || '重要な処理は、どこまで確かめたか', createdAt: new Date() };
+    if (values.json) writeFileSync(values.json, `${JSON.stringify(found, null, 2)}\n`);
+    if (values.markdown) writeFileSync(values.markdown, verificationMarkdown(found));
+    if (values.html) writeFileSync(values.html, toVerificationHtml(found, about));
+    if (values.pdf) writePdf(toVerificationHtml(found, about, { expanded: true }), values.pdf);
+    console.log(verificationMarkdown(found));
+    return found.verdict === 'pass' ? 0 : 1;
   }
   const command = positionals[0];
   if (positionals.length !== 1 || (command !== 'check' && command !== 'requirements') || !values.base) throw new UsageError(USAGE);

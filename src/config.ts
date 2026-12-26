@@ -1,6 +1,7 @@
 import { parse } from 'yaml';
 import type { Severity } from './collectors/sarif.js';
 import type { EvidenceKind } from './collectors/playwright.js';
+import { METHOD_OF, type ProofFormat } from './collectors/proofs.js';
 import { UsageError } from './types.js';
 
 export const CONFIG_FILE = 'quality-meter.yml';
@@ -52,6 +53,7 @@ export interface Config {
   mutationScore?: { min: number; criticalMin: number };
   requirements?: RequirementsConfig;
   trends?: TrendsConfig;
+  verification?: VerificationConfig;
   exclude: string[];
 }
 
@@ -74,6 +76,14 @@ export interface TrendsConfig {
     /** qm deployments が書き、qm record が読むファイル。 */
     path: string;
   };
+}
+
+/** 重要ロジックの形式検証。パスはリポジトリのルートからの相対パス。 */
+export interface VerificationConfig {
+  /** 重要ロジックと、その性質を書いたファイル。 */
+  logic: string;
+  /** 検証の結果。path に * を使える。 */
+  reports: Report<ProofFormat>[];
 }
 
 export interface RequirementsConfig {
@@ -106,7 +116,7 @@ export function parseConfig(text: string): Config {
   } catch (e) {
     throw new UsageError(`${CONFIG_FILE} を読めません: ${(e as Error).message}`);
   }
-  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'requirements', 'trends', 'gates', 'exclude']);
+  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'requirements', 'trends', 'verification', 'gates', 'exclude']);
   if (root.version !== 1) throw new UsageError(`${CONFIG_FILE}: version は 1 にしてください`);
 
   const projects = Object.entries(object(root.projects, 'projects')).map(([name, value]) =>
@@ -127,7 +137,16 @@ export function parseConfig(text: string): Config {
   if (mutationScore) requireSome(projects, 'mutation', 'ミューテーションテストのレポート');
   const requirements = parseRequirements(root.requirements, gates.requirements);
   if (requirements) requireAll(projects, 'tests', 'テストコードの場所');
-  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, trends: parseTrends(root.trends), exclude: strings(root.exclude ?? [], 'exclude') };
+  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, trends: parseTrends(root.trends), verification: parseVerification(root.verification), exclude: strings(root.exclude ?? [], 'exclude') };
+}
+
+function parseVerification(value: unknown): VerificationConfig | undefined {
+  if (value === undefined) return undefined;
+  const { logic, reports } = object(value, 'verification', ['logic', 'reports']);
+  return {
+    logic: relativePath(logic, 'verification.logic'),
+    reports: list(reports).map((r) => parseReport(r, 'verification.reports', Object.keys(METHOD_OF) as ProofFormat[])),
+  };
 }
 
 function parseTrends(value: unknown): TrendsConfig | undefined {
@@ -260,7 +279,7 @@ function parseArchitecture(value: unknown, at: string): ArchitectureSource {
   return { format: a.format as ArchitectureFormat, path: file, rules };
 }
 
-function list(value: unknown): unknown[] {
+export function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [value];
 }
 
@@ -284,14 +303,14 @@ export function object(value: unknown, at: string, allowed?: string[]): Record<s
   return value as Record<string, unknown>;
 }
 
-function strings(value: unknown, at: string): string[] {
+export function strings(value: unknown, at: string): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) {
     throw new UsageError(`${at} は文字列の配列にしてください`);
   }
   return value;
 }
 
-function relativePath(value: unknown, at: string): string {
+export function relativePath(value: unknown, at: string): string {
   if (typeof value !== 'string' || value === '' || value.startsWith('/') || value.split('/').includes('..')) {
     throw new UsageError(`${at} はリポジトリ内の相対パスにしてください`);
   }

@@ -5,10 +5,13 @@ inputs:
     description: 比較元のブランチかコミット。command が check か requirements のときに必要
     default: ''
   command:
-    description: check(変更の判定)、requirements(全 E2E の結果による要件の判定)、trends(推移の記録と表示)のどれか
+    description: check(変更の判定)、requirements(全 E2E の結果による要件の判定)、trends(推移の記録と表示)、verification(形式検証の網羅性)のどれか
     default: check
   evidence:
     description: 要件ごとの証跡、目録、レポートを書く空のフォルダー。command が requirements のときだけ使える
+    default: ''
+  classpath:
+    description: verification で、重要ロジックの証明を JBMC で実行するときの、コンパイル済みのクラスの場所(コロン区切り)。結果は verification/jbmc に書く。Ubuntu のランナーで使える
     default: ''
   history:
     description: 推移の記録のファイル。trends では 1 件を加え、ほかでは承認者向けのレポートに推移を添える
@@ -68,6 +71,18 @@ runs:
         if [ "$QM_PDF" = true ]; then args+=(--pdf "$QM_REPORT.pdf"); fi
         node "$QM_CLI" trends "${args[@]}"
         exit "$status"
+    - name: Prove the critical logic
+      if: inputs.command == 'verification' && inputs.classpath != ''
+      shell: bash
+      env:
+        QM_CLI: ${{ github.action_path }}/dist/cli.js
+        QM_CLASSPATH: ${{ inputs.classpath }}
+      run: |
+        if ! command -v jbmc > /dev/null; then
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends jbmc
+        fi
+        node "$QM_CLI" prove --classpath "$QM_CLASSPATH" --output verification/jbmc
     - name: Judge the change
       id: judge
       if: inputs.command != 'trends'
@@ -84,7 +99,8 @@ runs:
         QM_REPORT: ${{ runner.temp }}/${{ inputs.report-name }}
       run: |
         status=0
-        args=(--base "$QM_BASE" --markdown "$RUNNER_TEMP/quality-meter.md" --html "$QM_REPORT.html" "--title=$QM_TITLE")
+        args=(--markdown "$RUNNER_TEMP/quality-meter.md" --html "$QM_REPORT.html" "--title=$QM_TITLE")
+        if [ "$QM_COMMAND" != verification ]; then args+=(--base "$QM_BASE"); fi
         if [ -n "$QM_HISTORY" ]; then args+=(--history "$QM_HISTORY"); fi
         if [ "$QM_PDF" = true ]; then args+=(--pdf "$QM_REPORT.pdf"); fi
         if [ -n "$QM_EVIDENCE" ]; then args+=(--evidence "$QM_EVIDENCE"); fi
