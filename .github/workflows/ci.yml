@@ -79,7 +79,7 @@ jobs:
           git init -q -b main
           git add -A
           git -c user.name=ci -c user.email=ci@example.com commit -qm base
-          file=$(git ls-files 'frontend/src/*.ts' | grep -v spec | head -1)
+          file=$(git ls-files 'frontend/src/*.ts' | grep -vE 'spec|main' | head -1)
           printf '\nexport const added = (n: number) => (n > 0 ? 1 : 2)\n' >> "$file"
       - uses: ./tool
         with:

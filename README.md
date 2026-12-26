@@ -140,7 +140,7 @@ feature: ORDER
     report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
 ```
 
-このリポジトリは非公開のため、Settings > Actions > General > Access で、同じ所有者のリポジトリからの利用を許可してください。
+このリポジトリが非公開の間は、呼べるのは同じ所有者の非公開リポジトリだけです。Settings > Actions > General > Access で利用を許可してください。公開リポジトリからは呼べません。
 
 ## 既知の制約
 
