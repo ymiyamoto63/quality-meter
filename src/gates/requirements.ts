@@ -1,4 +1,4 @@
-import type { E2eTest, Outcome } from '../collectors/playwright.js';
+import type { E2eTest, EvidenceKind, Outcome } from '../collectors/playwright.js';
 import { CRITERION_ID, type Criterion, type SpecProblem, type Specification } from '../collectors/specification.js';
 import type { Exempt } from '../exceptions.js';
 import type { Finding, GateResult } from '../types.js';
@@ -6,6 +6,15 @@ import { partition, settle } from './settle.js';
 
 /** リポジトリ全体で1つだけ判定するため、プロジェクト名の代わりに使う。例外ファイルでもこの名前で書く。 */
 export const WHOLE = '全体';
+
+/** 受け入れ基準 1 件と、それを確かめたテスト。 */
+export interface Confirmation {
+  criterion: Criterion;
+  confirmed: boolean;
+  tests: E2eTest[];
+}
+
+export const EVIDENCE_NAME: Record<EvidenceKind, string> = { screenshot: '画面ショット', video: '動画' };
 
 const REASON: Record<Exclude<Outcome, 'passed'>, { rule: string; text: string }> = {
   failed: { rule: 'testFailed', text: 'テストが失敗しています' },
@@ -77,8 +86,11 @@ export function judgeRequirements(
   /** テストの本文に検証が見当たらない。 */
   isEmpty: (test: E2eTest) => boolean,
   exempt: Exempt,
-): GateResult {
+  /** 必須の基準ごとに求める証跡。 */
+  evidence: EvidenceKind[] = [],
+): { gate: GateResult; confirmations: Confirmation[] } {
   const criteria = specs.flatMap((s) => s.criteria);
+  const confirmations: Confirmation[] = [];
   const active = new Map(criteria.filter((c) => c.level !== '廃止').map((c) => [c.id, c]));
   const retired = new Set(criteria.filter((c) => c.level === '廃止').map((c) => c.id));
   const notices: Finding[] = [];
@@ -104,11 +116,17 @@ export function judgeRequirements(
     count[level][1]!++;
     const own = tests.filter((t) => t.tags.includes(c.id));
     const bad = own.find((t) => t.outcome !== 'passed');
-    if (own.length > 0 && !bad) {
+    const lacking = level === '必須' && own.length > 0 && !bad
+      ? evidence.filter((kind) => !own.some((t) => t.attachments.some((a) => a.kind === kind))) : [];
+    const confirmed = own.length > 0 && !bad && lacking.length === 0;
+    confirmations.push({ criterion: c, confirmed, tests: own });
+    if (confirmed) {
       count[level][0]!++;
       continue;
     }
-    const { rule, text } = bad ? REASON[bad.outcome as Exclude<Outcome, 'passed'>] : { rule: 'untested', text: '対応する E2E テストがありません' };
+    const { rule, text } = lacking.length > 0
+      ? { rule: 'evidenceMissing', text: `証跡がありません(${lacking.map((k) => EVIDENCE_NAME[k]).join('、')})` }
+      : bad ? REASON[bad.outcome as Exclude<Outcome, 'passed'>] : { rule: 'untested', text: '対応する E2E テストがありません' };
     const where = bad ? `(${bad.file}:${bad.line})` : '';
     const finding = { file: c.file, line: c.line, rule, target: c.id, message: `${c.id} ${c.text}: ${text}${where}` };
     if (level === '必須') unmet.push(finding);
@@ -121,7 +139,7 @@ export function judgeRequirements(
   const total = count.必須[1]! - split.exempted.length;
   const ratio = total === 0 ? 100 : (met / total) * 100;
   const exempted = [...split.exempted, ...invalid.exempted];
-  return {
+  const gate: GateResult = {
     id: 'requirements',
     project: WHOLE,
     status: ratio >= min && invalid.findings.length === 0 ? 'pass' : 'fail',
@@ -137,4 +155,5 @@ export function judgeRequirements(
     exempted,
     notices,
   };
+  return { gate, confirmations };
 }

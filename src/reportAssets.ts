@@ -65,6 +65,12 @@ dt{color:var(--sub);font-size:15px}
 .dots i.on{background:var(--data);border-color:var(--data)}
 .count{font-size:15px;margin-top:6px}
 .part{margin-top:16px;font-weight:600;font-size:15px}
+.claim{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
+.shown{margin-top:12px;font-size:15px}
+.media{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:8px}
+figure{break-inside:avoid}
+figure img,figure video{display:block;width:100%;max-height:420px;object-fit:contain;object-position:top;border:1px solid var(--line);border-radius:6px;background:#fff}
+figcaption,.absent{font-size:13px;color:var(--sub);margin-top:4px}
 .findings li{padding:8px 0;border-top:1px solid var(--line);font-size:15px}
 .findings{margin-top:8px}
 .where{display:block;color:var(--sub);font-size:13px}
@@ -126,6 +132,8 @@ h2{break-after:avoid}
 .verdict,.note,.guide,.row{break-inside:avoid}
 .verdict{padding:24px}
 .emblem{width:104px;height:104px}
+.media{grid-template-columns:minmax(0,1fr)}
+figure img{max-height:95mm;width:auto;max-width:100%}
 .technical{break-before:page}
 .scroll{overflow:visible}table{min-width:0}
 }

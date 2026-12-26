@@ -8,12 +8,34 @@ export interface E2eTest {
   file: string;
   line: number;
   outcome: Outcome;
+  /** テストに付けた注釈。my-itsm のように、要件をテストのコードに書く場合に使う。 */
+  annotations: { type: string; description: string }[];
+  /** 最後の実行の開始日時。 */
+  startedAt?: string;
+  /** 最後の実行で残した画像と動画。 */
+  attachments: Attachment[];
+}
+
+export type EvidenceKind = 'screenshot' | 'video';
+
+export interface Attachment {
+  kind: EvidenceKind;
+  name: string;
+  contentType: string;
+  /** ファイルか、レポートに埋め込まれた base64。 */
+  path?: string;
+  body?: string;
 }
 
 interface Test {
   status?: string;
   expectedStatus?: string;
-  results?: { status?: string }[];
+  annotations?: Annotation[];
+  results?: { status?: string; startTime?: string; attachments?: Partial<Attachment>[] }[];
+}
+interface Annotation {
+  type?: string;
+  description?: string;
 }
 interface Suite {
   title: string;
@@ -41,10 +63,24 @@ export function parsePlaywright(json: string): { rootDir: string; tests: E2eTest
       file: s.file,
       line: s.line,
       outcome: worst((s.tests ?? []).map(outcomeOf)),
+      annotations: annotationsOf(s.tests?.[0]),
+      startedAt: s.tests?.[0]?.results?.at(-1)?.startTime,
+      attachments: (s.tests ?? []).flatMap((t) => attachmentsOf(t.results?.at(-1)?.attachments)),
     })),
     ...(suite.suites ?? []).flatMap((child) => collect(child, [...path, child.title])),
   ];
   return { rootDir: report.config.rootDir, tests: report.suites.flatMap((s) => collect(s, [])) };
+}
+
+function annotationsOf(test: Test | undefined): E2eTest['annotations'] {
+  return (test?.annotations ?? []).flatMap(({ type, description }) => (type && description ? [{ type, description }] : []));
+}
+
+function attachmentsOf(attachments: Partial<Attachment>[] = []): Attachment[] {
+  return attachments.flatMap(({ name = '', contentType = '', path, body }) => {
+    const kind = contentType.startsWith('image/') ? 'screenshot' : contentType.startsWith('video/') ? 'video' : undefined;
+    return kind && (path || body) ? [{ kind, name, contentType, path, body }] : [];
+  });
 }
 
 /** レポートの ok は、スキップや test.fail() でも true になるため使わない。 */

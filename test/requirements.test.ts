@@ -1,12 +1,15 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { check } from '../src/check.js';
 import { parsePlaywright } from '../src/collectors/playwright.js';
 import { parseSpecification } from '../src/collectors/specification.js';
-import { checkRequirements } from '../src/requirements.js';
+import { collectEvidence, writeManifest } from '../src/evidence.js';
+import { toHtml } from '../src/reportHtml.js';
+import { checkRequirements, inspectRequirements } from '../src/requirements.js';
 
 const spec = (...items: string[]) => `---\nfeature: ORDER\n---\n# 注文\n\n## 受け入れ基準\n\n${items.map((i) => `- ${i}`).join('\n')}\n`;
 const [A1, A2, A3] = ['[AC-ORDER-001][必須] 注文できる', '[AC-ORDER-002][任意] 履歴を出せる', '[AC-ORDER-003][廃止] FAX で送れる'];
@@ -39,12 +42,12 @@ describe('parseSpecification', () => {
     expect(problems(`${spec(A1)}\n## 補足\n- メモ\n\n\`\`\`\n- [AC-X-1] 例\n\`\`\`\n`)).toEqual([]));
 });
 
-interface Case { tag?: string; status?: string; expectedStatus?: string; result?: string; line?: number }
+interface Case { attachments?: object[]; annotations?: object[]; tag?: string; status?: string; expectedStatus?: string; result?: string; line?: number }
 const report = (cases: Case[], more = {}) =>
   JSON.stringify({
     config: { rootDir: '/ci/app/e2e' }, errors: [],
-    suites: [{ title: 'a.spec.ts', specs: cases.map(({ tag = 'AC-ORDER-001', status = 'expected', expectedStatus = 'passed', result = 'passed', line = 1 }) => ({
-      title: 't', ok: true, tags: [tag], file: 'a.spec.ts', line, tests: [{ status, expectedStatus, results: [{ status: result }] }],
+    suites: [{ title: 'a.spec.ts', specs: cases.map(({ tag = 'AC-ORDER-001', status = 'expected', expectedStatus = 'passed', result = 'passed', line = 1, attachments, annotations }) => ({
+      title: 't', ok: true, tags: [tag], file: 'a.spec.ts', line, tests: [{ status, expectedStatus, annotations, results: [{ status: result, startTime: '2026-12-26T05:00:00Z', attachments }] }],
     })) }],
     ...more,
   });
@@ -155,5 +158,96 @@ gates:
     write(S, spec('[AC-ORDER-001][必須] 5個まで注文できる', A2, A3));
     write(T, e2e('expect(page).toHaveTitle("y");'));
     expect(consistency().notices!.map((n) => n.message)).toEqual(['文言が変わりました: AC-ORDER-001']);
+  });
+
+  describe('証跡', () => {
+    const image = { name: 'screenshot', contentType: 'image/png', body: Buffer.from('png').toString('base64') };
+    const video = () => {
+      write('out/v.webm', 'webm');
+      return { name: 'video', contentType: 'video/webm', path: path.join(repo, 'out/v.webm') };
+    };
+    const configure = (requirements: string) => {
+      const file = path.join(repo, 'quality-meter.yml');
+      write('quality-meter.yml', readFileSync(file, 'utf8').replace(/^requirements: .*$/m, `requirements: ${requirements}`));
+      git('commit', '-qam', 'config');
+      git('branch', '-f', 'main');
+    };
+    const inspect = () => inspectRequirements(repo, 'main', '2026-12-26');
+    const WITH = '{ specs: ["docs/specs/*.md"], reports: [out/pw.json], evidence: [screenshot, video] }';
+
+    test('求めた証跡がそろわない必須の基準は、確認済みと数えない', () => {
+      configure(WITH);
+      write('out/pw.json', report([{ attachments: [image] }]));
+      expect(rate()).toMatchObject({ status: 'fail', covered: 0, findings: [{ rule: 'evidenceMissing', message: expect.stringContaining('証跡がありません(動画)') }] });
+      write('out/pw.json', report([{ attachments: [image, video()] }]));
+      expect(rate()).toMatchObject({ status: 'pass', covered: 1 });
+    });
+    test('記録だけがあってファイルのない証跡は数えない', () => {
+      configure(WITH);
+      write('out/pw.json', report([{ attachments: [image, { ...video(), path: '/none/v.webm' }] }]));
+      expect(rate()).toMatchObject({ status: 'fail', findings: [{ rule: 'evidenceMissing' }] });
+    });
+    test('証跡を求めない設定では、なくてもよい', () => expect(rate().status).toBe('pass'));
+
+    test('要件をテストの注釈から読む', () => {
+      configure('{ annotation: requirement, reports: [out/pw.json] }');
+      write('out/pw.json', report([
+        { annotations: [{ type: 'requirement', description: 'R1-1-1' }, { type: 'issue', description: 'x' }] },
+        { annotations: [{ type: 'requirement', description: 'R1-1-1 注文できる' }] },
+        { annotations: [{ type: 'requirement', description: 'R1-1-2 取り消せる' }], status: 'unexpected', result: 'failed' },
+      ]));
+      const { result, confirmations } = inspect();
+      expect(result.gates.map((g) => g.status)).toEqual(['not_applicable', 'fail']);
+      expect(confirmations.map((c) => [c.criterion.id, c.criterion.text, c.confirmed, c.tests.length])).toEqual([
+        ['R1-1-1', '注文できる', true, 2], ['R1-1-2', '取り消せる', false, 1],
+      ]);
+    });
+    test('番号だけの注釈の文章を、別のファイルで補う', () => {
+      configure('{ annotation: requirement, texts: out/texts.json, reports: [out/pw.json] }');
+      write('out/pw.json', report([{ annotations: [{ type: 'requirement', description: 'R1-1-1' }] }]));
+      expect(rate()).toMatchObject({ status: 'not_measured', reason: expect.stringContaining('texts.json') });
+      write('out/texts.json', '{ "R1-1-1": "注文できる" }');
+      expect(inspect().confirmations[0]!.criterion.text).toBe('注文できる');
+    });
+    test('注釈の付いたテストが 1 つもなければ、測定不能', () => {
+      configure('{ annotation: requirement, reports: [out/pw.json] }');
+      expect(rate()).toMatchObject({ status: 'not_measured', reason: expect.stringContaining('requirement') });
+    });
+    test.each([
+      ['{ reports: [out/pw.json] }', 'どちらか 1 つ'],
+      ['{ specs: [a.md], annotation: x, reports: [out/pw.json] }', 'どちらか 1 つ'],
+      ['{ specs: [a.md], texts: a.json, reports: [out/pw.json] }', 'annotation とともに'],
+      ['{ specs: [a.md], reports: [out/pw.json], evidence: [sound] }', 'sound'],
+    ])('設定の誤りを止める: %s', (requirements, message) => {
+      configure(requirements);
+      expect(inspect).toThrow(message);
+    });
+
+    test('要件ごとのフォルダーに写し、内容の SHA-256 を目録に書く', () => {
+      write('out/pw.json', report([{ attachments: [image, video(), { name: 'x', contentType: 'image/svg+xml', body: 'eA==' }] }]));
+      const { result, confirmations } = inspect();
+      const directory = path.join(repo, 'out/evidence');
+      const evidence = collectEvidence(confirmations, directory);
+      writeManifest(directory, { app: 'a', title: 't', createdAt: new Date(0) }, result, true, evidence);
+      const manifest = JSON.parse(readFileSync(path.join(directory, 'evidence.json'), 'utf8'));
+      expect(manifest).toMatchObject({ commit: result.head, uncommittedChanges: false, verdict: 'pass' });
+      const [file, movie, ...more] = manifest.requirements[0].tests[0].files;
+      expect(file).toMatchObject({ kind: 'screenshot', path: 'AC-ORDER-001/1-screenshot.png', bytes: 3 });
+      expect(file.sha256).toBe(createHash('sha256').update(readFileSync(path.join(directory, file.path))).digest('hex'));
+      expect(movie.path).toBe('AC-ORDER-001/2-video.webm');
+      expect(more).toEqual([]);
+      expect(() => collectEvidence(confirmations, directory)).toThrow('空のフォルダー');
+
+      const html = toHtml(result, { app: 'a', title: 't', createdAt: new Date(0) }, { evidence, sourceOf: (f) => f.path });
+      expect(html).toContain('要件ごとの証跡');
+      expect(html).toContain('<img src="AC-ORDER-001/1-screenshot.png"');
+      expect(html).toContain('<video src="AC-ORDER-001/2-video.webm"');
+    });
+    test('番号に含まれる記号で、フォルダーの外へ書かせない', () => {
+      configure('{ annotation: requirement, reports: [out/pw.json] }');
+      write('out/pw.json', report([{ annotations: [{ type: 'requirement', description: '../../x y' }], attachments: [image] }]));
+      const [entry] = collectEvidence(inspect().confirmations, path.join(repo, 'out/evidence'));
+      expect(entry!.tests[0]!.files[0]!.path).toBe('______x/1-screenshot.png');
+    });
   });
 });
