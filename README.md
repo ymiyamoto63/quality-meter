@@ -138,6 +138,8 @@ node <quality-meter の場所>/dist/cli.js requirements --base HEAD --evidence e
 
 `--pdf` には画面ショットだけを載せます。テストの途中の画面を残すには、`testInfo.attach('在庫不足の表示', { body: await page.screenshot(), contentType: 'image/png' })` のように添付します。名前が説明として出ます。録画の設定の例は [examples/sample-app/frontend/playwright.config.ts](examples/sample-app/frontend/playwright.config.ts) にあります。
 
+Playwright の `video.show` は、操作を動画に表示するために、画面へインラインのスタイルを足します。Content Security Policy で禁じているアプリでは違反になるため、代わりに `launchOptions.slowMo` で操作をゆっくりにしてください。
+
 画面には、テストに使ったデータがそのまま写ります。公開の場所に置く証跡では、実在の人の情報や鍵をテストに使わないでください。
 
 ## 例外
