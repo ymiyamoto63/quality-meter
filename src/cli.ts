@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { BASELINE_FILE, entriesOf, formatBaseline } from './baseline.js';
@@ -10,6 +10,10 @@ import { writePdf } from './pdf.js';
 import { toMarkdown } from './report.js';
 import { toHtml } from './reportHtml.js';
 import { inspectRequirements } from './requirements.js';
+import { collectDeployments } from './trends/deployments.js';
+import { addToHistory, readHistory } from './trends/history.js';
+import { toTrendHtml, trendMarkdown } from './trends/html.js';
+import { measureTrends, trendsConfig } from './trends/record.js';
 import { UsageError } from './types.js';
 
 const USAGE = `使い方: qm check --base <ブランチかコミット> [出力の指定]
@@ -18,6 +22,12 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
         qm mutation-targets --base <ブランチかコミット> --project <名前>
                       変更したソースを、PIT の targetClasses か StrykerJS の --mutate に渡す形で出す
         qm baseline   いまある静的解析の指摘とアーキテクチャ規則の違反を、既存のものとして記録する
+        qm deployments [--days <日数>]
+                      GitHub Actions からデプロイの記録を集め、設定の trends.deployments.path に書く。gh コマンドを使う
+        qm record --history <記録のファイル> [--at <日時>]
+                      構造の劣化、テストの不安定さ、デプロイの失敗と手戻りを測り、記録に 1 件加える
+        qm trends --history <記録のファイル> [出力の指定]
+                      記録の推移を出す
 
 出力の指定(いくつでも組み合わせられる):
         --json <出力先>      ほかのツールで読むための結果
@@ -25,9 +35,10 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
         --html <出力先>      承認者向けのレポート
         --pdf <出力先>       承認者向けのレポートの PDF。Chrome、Chromium、Edge のどれかが必要
         --evidence <出力先>  要件ごとの画面ショットと動画、目録、承認者向けのレポート(requirements だけ)。空のフォルダーに書く
+        --history <記録>     承認者向けのレポートに、これまでの推移を添える(check、requirements)
         --title <題名>       承認者向けのレポートに出す変更の題名。省くと最新のコミットの件名
 
-終了コード: 0 = 合格、1 = 不合格(測定不能を含む)、2 = 設定や実行の誤り`;
+終了コード: 0 = 合格、1 = 不合格(測定不能を含む。record では、測れなかった指標がある)、2 = 設定や実行の誤り`;
 
 function main(argv: string[]): number {
   const { values, positionals } = parseArgs({
@@ -42,6 +53,9 @@ function main(argv: string[]): number {
       pdf: { type: 'string' },
       evidence: { type: 'string' },
       title: { type: 'string' },
+      history: { type: 'string' },
+      at: { type: 'string' },
+      days: { type: 'string' },
       help: { type: 'boolean' },
     },
   });
@@ -60,10 +74,45 @@ function main(argv: string[]): number {
     console.log(mutationTargets(process.cwd(), values.base, values.project));
     return 0;
   }
+  if (positionals.length === 1 && positionals[0] === 'deployments') {
+    const days = Number(values.days ?? 60);
+    if (!(days > 0)) throw new UsageError('--days は正の数にしてください');
+    const git = new Git(process.cwd());
+    const { deployments } = trendsConfig(git).trends;
+    if (!deployments) {
+      console.log('trends.deployments が設定されていないため、デプロイの記録は集めません');
+      return 0;
+    }
+    const found = collectDeployments(git, deployments, new Date(Date.now() - days * 86_400_000));
+    const output = path.join(git.root, deployments.path);
+    mkdirSync(path.dirname(output), { recursive: true });
+    writeFileSync(output, `${JSON.stringify(found, null, 2)}\n`);
+    console.log(`${days} 日間のデプロイ ${found.length} 回を ${deployments.path} に書きました`);
+    return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'record' && values.history) {
+    const at = new Date(values.at ?? Date.now());
+    if (Number.isNaN(at.getTime())) throw new UsageError(`--at の日時を読めません: ${values.at}`);
+    const { record, problems } = measureTrends(process.cwd(), at);
+    addToHistory(values.history, record);
+    console.log(trendMarkdown(readHistory(values.history), problems));
+    return problems.length > 0 ? 1 : 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'trends' && values.history) {
+    const records = readHistory(values.history);
+    if (records.length === 0) throw new UsageError(`推移の記録がありません: ${values.history}`);
+    const about = { app: new Git(process.cwd()).repositoryName(), title: values.title?.trim() || '品質は良くなっているか', createdAt: new Date() };
+    if (values.markdown) writeFileSync(values.markdown, trendMarkdown(records));
+    if (values.html) writeFileSync(values.html, toTrendHtml(records, about));
+    if (values.pdf) writePdf(toTrendHtml(records, about, { expanded: true }), values.pdf);
+    console.log(trendMarkdown(records));
+    return 0;
+  }
   const command = positionals[0];
   if (positionals.length !== 1 || (command !== 'check' && command !== 'requirements') || !values.base) throw new UsageError(USAGE);
   if (values.evidence && command !== 'requirements') throw new UsageError('--evidence は qm requirements で使ってください');
 
+  const history = values.history ? readHistory(values.history) : [];
   const git = new Git(process.cwd());
   // 出力したファイルを変更と数えないよう、先に調べる
   const clean = git.isClean();
@@ -79,19 +128,19 @@ function main(argv: string[]): number {
   console.log(markdown);
   if (values.html || values.pdf || values.evidence) {
     const about = { app: git.repositoryName(), title: values.title?.trim() || git.subject(), createdAt: new Date() };
-    if (values.html) writeFileSync(values.html, toHtml(result, about));
+    if (values.html) writeFileSync(values.html, toHtml(result, about, { history }));
     let evidence: RequirementEvidence[] = [];
     if (values.evidence) {
       const directory = values.evidence;
       evidence = collectEvidence(confirmations, directory);
       writeManifest(directory, about, result, clean, evidence);
-      writeFileSync(path.join(directory, 'report.html'), toHtml(result, about, { evidence, sourceOf: (f) => f.path }));
+      writeFileSync(path.join(directory, 'report.html'), toHtml(result, about, { evidence, history, sourceOf: (f) => f.path }));
     }
     if (values.pdf) {
       // 動画は PDF に載せられないため、画面ショットだけを埋め込む
       const sourceOf = (f: EvidenceFile) => f.kind === 'video' ? undefined
         : `data:image/${path.extname(f.path).slice(1).replace('jpg', 'jpeg')};base64,${readFileSync(path.join(values.evidence!, f.path), 'base64')}`;
-      writePdf(toHtml(result, about, { expanded: true, evidence, sourceOf }), values.pdf);
+      writePdf(toHtml(result, about, { expanded: true, evidence, history, sourceOf }), values.pdf);
     }
   }
   return result.verdict === 'pass' ? 0 : 1;

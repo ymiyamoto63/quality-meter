@@ -8,7 +8,9 @@ export interface ArchitectureReport {
 }
 
 interface Problem { '@type'?: string; '@message'?: string; '#text'?: string }
-interface TestCase { '@name': string; '@classname'?: string; failure?: Problem[]; error?: Problem[]; skipped?: unknown }
+export interface JunitTest {
+  '@name': string; '@classname'?: string; failure?: Problem[]; error?: Problem[]; skipped?: unknown; flakyFailure?: unknown; flakyError?: unknown;
+}
 
 const parser = new XMLParser({
   ignoreAttributes: false,
@@ -19,6 +21,15 @@ const parser = new XMLParser({
   isArray: (name) => ['testsuite', 'testcase', 'failure', 'error'].includes(name),
 });
 
+export function parseJunit(xml: string): JunitTest[] {
+  const valid = XMLValidator.validate(xml);
+  if (valid !== true) throw new Error(`XML が壊れています: ${valid.err.msg}`);
+  const doc = parser.parse(xml) as { testsuite?: { testcase?: JunitTest[] }[]; testsuites?: { testsuite?: { testcase?: JunitTest[] }[] } };
+  const suites = doc.testsuite ?? doc.testsuites?.testsuite;
+  if (!suites) throw new Error('JUnit の XML の形ではありません');
+  return suites.flatMap((s) => s.testcase ?? []);
+}
+
 /**
  * ArchUnit と Spring Modulith のテスト結果を読む。
  * @param locate クラスを含む名前とファイル名から、ソースのパスを求める。
@@ -26,15 +37,9 @@ const parser = new XMLParser({
 export function parseArchitectureTests(
   xml: string, locate: (qualifiedName: string, fileName: string) => string,
 ): ArchitectureReport {
-  const valid = XMLValidator.validate(xml);
-  if (valid !== true) throw new Error(`XML が壊れています: ${valid.err.msg}`);
-  const doc = parser.parse(xml) as { testsuite?: { testcase?: TestCase[] }[]; testsuites?: { testsuite?: { testcase?: TestCase[] }[] } };
-  const suites = doc.testsuite ?? doc.testsuites?.testsuite;
-  if (!suites) throw new Error('JUnit の XML の形ではありません');
-
   const rules: string[] = [];
   const issues: Issue[] = [];
-  for (const test of suites.flatMap((s) => s.testcase ?? [])) {
+  for (const test of parseJunit(xml)) {
     if (test.skipped !== undefined) continue;
     // クラス名は、ArchUnit の規則では単純名、通常のテストではパッケージ付きで出る
     const rule = `${(test['@classname'] ?? '').split('.').at(-1)}.${test['@name']}`;

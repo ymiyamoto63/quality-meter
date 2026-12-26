@@ -1,20 +1,17 @@
 import type { EvidenceFile, RequirementEvidence } from './evidence.js';
 import { EVIDENCE_NAME } from './gates/requirements.js';
 import { NAME, PERCENT } from './report.js';
-import { SCRIPT, STYLE } from './reportAssets.js';
+import { area, esc, page, type About } from './reportParts.js';
+import { trendSection } from './trends/html.js';
+import type { TrendRecord } from './trends/history.js';
 import type { CheckResult, Finding, GateResult, GateStatus } from './types.js';
-
-export interface About {
-  app: string;
-  /** 変更の題名。 */
-  title: string;
-  createdAt: Date;
-}
 
 interface Options {
   /** 折りたたみを開いた PDF 用の形にする。 */
   expanded?: boolean;
   evidence?: RequirementEvidence[];
+  /** 合否に数えずに添える推移。 */
+  history?: TrendRecord[];
   /** 証跡を表示するための URL。表示できなければ undefined。 */
   sourceOf?: (file: EvidenceFile) => string | undefined;
 }
@@ -100,29 +97,11 @@ const MAX_FINDINGS = 20;
 const MAX_DOTS = 60;
 
 /** ネットワークを使わずに開ける HTML を返す。証跡を付けなければ、1 つのファイルで完結する。 */
-export function toHtml(result: CheckResult, about: About, { expanded = false, evidence = [], sourceOf = () => undefined }: Options = {}): string {
+export function toHtml(result: CheckResult, about: About, { expanded = false, evidence = [], history = [], sourceOf = () => undefined }: Options = {}): string {
   const gates = ORDER.flatMap((id) => result.gates.filter((g) => g.id === id));
   const passed = result.verdict === 'pass';
   const problems = gates.filter((g) => g.status === 'fail' || g.status === 'not_measured');
-  const date = about.createdAt.toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'long', timeStyle: 'short' });
-  return `<!DOCTYPE html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>品質判定レポート ${esc(about.app)}</title>
-<style>${STYLE}</style>
-</head>
-<body>
-<main>
-<header>
-<p class="kind">品質判定レポート<span>${esc(about.app)}</span></p>
-<button type="button" id="print">PDF に保存・印刷</button>
-<h1>${esc(about.title)}</h1>
-<p class="sub">${esc(date)}(日本時間)に判定</p>
-</header>
-<section class="verdict ${result.verdict}" aria-label="総合判定">
+  return page('品質判定レポート', about, 'に判定', `<section class="verdict ${result.verdict}" aria-label="総合判定">
 <svg class="emblem" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/>${STATUS[result.verdict].icon}</svg>
 <div>
 <p class="small">総合判定</p>
@@ -137,6 +116,7 @@ ${problems.length > 0 ? `<section><h2>承認の前に必要なこと</h2><ol cla
 <h2>検査ごとの結果</h2>
 ${ORDER.map((id) => card(id, gates.filter((g) => g.id === id))).join('')}
 </section>
+${trendSection(history)}
 ${evidenceSection(evidence, sourceOf)}
 ${attention('人が見て確かめてほしい変更', '合否には数えていません。意図した変更かどうかを、開発担当に確認してください。', gates, (g) => g.notices)}
 ${attention('承認済みの例外', '理由と期限を付けて人が事前に承認したため、不合格に数えていないものです。', gates, (g) => g.exempted)}
@@ -149,12 +129,7 @@ ${attention('承認済みの例外', '理由と期限を付けて人が事前に
 <li>使いやすさ、処理の速さ、事業への効果は、この判定に含みません。</li>
 </ul>
 </section>
-${technical(result, gates, expanded)}
-</main>
-<script>${SCRIPT}</script>
-</body>
-</html>
-`;
+${technical(result, gates, expanded)}`);
 }
 
 function summary(gates: GateResult[], problems: GateResult[], passed: boolean): string {
@@ -295,20 +270,10 @@ function place(f: Finding): string {
   return f.file + (f.line ? `:${f.line}` : '');
 }
 
-function area(project: string): string {
-  if (/^front(end)?$/i.test(project)) return '画面側';
-  if (/^back(end)?$/i.test(project)) return 'サーバー側';
-  return project;
-}
-
 function icon(status: GateStatus): string {
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${STATUS[status].icon}</svg>`;
 }
 
 function badge(status: GateStatus, label = STATUS[status].label): string {
   return `<span class="badge ${status}"><i>${icon(status)}</i>${label}</span>`;
-}
-
-function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }

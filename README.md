@@ -142,6 +142,42 @@ Playwright の `video.show` は、操作を動画に表示するために、画�
 
 画面には、テストに使ったデータがそのまま写ります。公開の場所に置く証跡では、実在の人の情報や鍵をテストに使わないでください。
 
+## 推移を見る指標
+
+合否には使わず、時間とともに良くなっているかを見る指標です。設定の `trends` に書きます。
+
+| 指標 | 計算 |
+| --- | --- |
+| コード重複率 | ほかの場所と重複している行 ÷ 全行。jscpd の JSON を読みます。空行、import、テストは数えません |
+| 複雑な関数への集中度 | 複雑度が 10 を超える関数の「複雑度 × √行数」の合計 ÷ 全関数の合計([SlopCodeBench](https://arxiv.org/html/2603.24755) の侵食度)。ツールが直接計算します |
+| フレーク率 | 同じコミットで結果が変わったテスト ÷ 2 回以上実行したテスト。Playwright の JSON と JUnit の XML を読みます |
+| 変更失敗率 | 失敗したか、次に障害対応のデプロイが続いたデプロイ ÷ 全デプロイ(直近 28 日) |
+| 手戻り率 | 障害対応の変更を含むデプロイ ÷ 全デプロイ(直近 28 日) |
+
+```yaml
+trends:
+  duplication: { format: jscpd-json, path: trends/jscpd-report.json }
+  repeatedTests:
+    - { format: playwright-json, path: "trends/e2e-*/results.json" }
+    - { format: junit-xml, path: "trends/backend-*/TEST-*.xml" }
+  deployments: { workflow: deploy.yml, step: 新しい版に切り替える, reworkLabel: hotfix, path: trends/deployments.json }
+```
+
+```bash
+npx jscpd --reporters json --output trends frontend/src backend/src/main/java
+node <quality-meter の場所>/dist/cli.js deployments                       # GitHub Actions の記録を gh で集める
+node <quality-meter の場所>/dist/cli.js record --history history.jsonl    # 測って 1 件加える
+node <quality-meter の場所>/dist/cli.js trends --history history.jsonl --html trends.html --pdf trends.pdf
+```
+
+- 記録は 1 行 1 件の JSON です。測れなかった指標は、0 とせずに記録から省き、終了コードを 1 にします。過去のコミットを取り出して `record --at <日時>` で測れば、さかのぼって埋められます。
+- テストは、毎回同じ状態から始めて 2 回以上実行してください。前の実行のデータが残っていると、結果の変化がテストの不安定さとは限りません。
+- `step` は、新しい版に切り替える手順の名前です。そこまで進まなかった実行は、デプロイと数えません。
+- 障害への対応として予定外に出す変更には、`reworkLabel` のラベルを pull request に付けます。取り消し(題名が `Revert` で始まるコミット)も障害対応と数えます。squash か merge commit で取り込んでください。ラベルがリポジトリにない間は、手戻り率を測りません。途中から付け始めたときは、`reworkSince: 2026-12-26` のように開始日を書くと、それより前のデプロイを手戻りの計算から外します。
+- 最新の値を、28 日以上前の記録(なければ最も古い記録)と比べて、改善、横ばい、悪化を示します。横ばいとみなす差は、重複率 0.5、集中度 1、変更失敗率と手戻り率 5 ポイントです(仮の値)。
+- `check` と `requirements` に `--history` を付けると、承認者向けのレポートに推移を添えます。リリースの判定に使えます。
+- GitHub Actions では `command: trends` と `history: <記録のファイル>` を付けます。加えた記録の保管は、呼び出す側の手順で行ってください。
+
 ## 例外
 
 正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。

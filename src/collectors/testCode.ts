@@ -1,5 +1,5 @@
-import { createRequire } from 'node:module';
-import { Language, Parser, type Node } from 'web-tree-sitter';
+import type { Node } from 'web-tree-sitter';
+import { readTree } from './source.js';
 import { readJava } from './testCodeJava.js';
 import { readTypeScript } from './testCodeTypeScript.js';
 
@@ -34,26 +34,10 @@ export interface TestFile {
   broken: boolean;
 }
 
-const require = createRequire(import.meta.url);
-await Parser.init();
-const [java, typescript, tsx] = await Promise.all(
-  ['tree-sitter-java/tree-sitter-java.wasm', 'tree-sitter-typescript/tree-sitter-typescript.wasm', 'tree-sitter-typescript/tree-sitter-tsx.wasm']
-    .map((wasm) => Language.load(require.resolve(wasm))),
-);
-
 export const TEST_CODE = /\.(java|[cm]?[jt]sx?)$/;
 
 export function parseTestCode(file: string, text: string): TestFile {
-  const isJava = file.endsWith('.java');
-  const parser = new Parser();
-  parser.setLanguage(isJava ? java! : /\.[jt]sx$/.test(file) ? tsx! : typescript!);
-  const tree = parser.parse(text)!;
-  try {
-    return { ...(isJava ? readJava : readTypeScript)(tree.rootNode), broken: tree.rootNode.hasError };
-  } finally {
-    tree.delete();
-    parser.delete();
-  }
+  return readTree(file, text, (root, isJava) => ({ ...(isJava ? readJava : readTypeScript)(root), broken: root.hasError }));
 }
 
 export function named(node: Node | null | undefined): Node[] {

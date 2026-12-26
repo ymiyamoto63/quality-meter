@@ -51,7 +51,29 @@ export interface Config {
   testWeakening?: { maxUnexplained: number };
   mutationScore?: { min: number; criticalMin: number };
   requirements?: RequirementsConfig;
+  trends?: TrendsConfig;
   exclude: string[];
+}
+
+export type RunFormat = 'playwright-json' | 'junit-xml';
+
+/** 合否には使わず、推移だけを見る指標。パスはリポジトリのルートからの相対パス。 */
+export interface TrendsConfig {
+  duplication?: Report<'jscpd-json'>;
+  /** 同じコミットで繰り返したテストの結果。path に * を使える。 */
+  repeatedTests: Report<RunFormat>[];
+  deployments?: {
+    /** デプロイする GitHub Actions のワークフローのファイル名。 */
+    workflow: string;
+    /** 新しい版に切り替える手順の名前。この手順まで進まなかった実行は、デプロイと数えない。 */
+    step: string;
+    /** 障害への対応として予定外に出した変更に付ける、pull request のラベル。 */
+    reworkLabel: string;
+    /** ラベルを付け始めた日(YYYY-MM-DD)。これより前のデプロイは、手戻りかどうかを不明とする。 */
+    reworkSince?: string;
+    /** qm deployments が書き、qm record が読むファイル。 */
+    path: string;
+  };
 }
 
 export interface RequirementsConfig {
@@ -73,6 +95,7 @@ const EVIDENCE: EvidenceKind[] = ['screenshot', 'video'];
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const FORMATS: CoverageFormat[] = ['jacoco-xml', 'vitest-json'];
 const MUTATION_FORMATS: MutationFormat[] = ['stryker-json', 'pit-xml'];
+const RUN_FORMATS: RunFormat[] = ['playwright-json', 'junit-xml'];
 const ARCHITECTURE_FORMATS: ArchitectureFormat[] = ['depcruise-json', 'junit-xml'];
 
 /** 書き間違いが黙って無視されると判定が緩むため、知らないキーはすべてエラーにする。 */
@@ -83,7 +106,7 @@ export function parseConfig(text: string): Config {
   } catch (e) {
     throw new UsageError(`${CONFIG_FILE} を読めません: ${(e as Error).message}`);
   }
-  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'requirements', 'gates', 'exclude']);
+  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'requirements', 'trends', 'gates', 'exclude']);
   if (root.version !== 1) throw new UsageError(`${CONFIG_FILE}: version は 1 にしてください`);
 
   const projects = Object.entries(object(root.projects, 'projects')).map(([name, value]) =>
@@ -104,7 +127,34 @@ export function parseConfig(text: string): Config {
   if (mutationScore) requireSome(projects, 'mutation', 'ミューテーションテストのレポート');
   const requirements = parseRequirements(root.requirements, gates.requirements);
   if (requirements) requireAll(projects, 'tests', 'テストコードの場所');
-  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, exclude: strings(root.exclude ?? [], 'exclude') };
+  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, trends: parseTrends(root.trends), exclude: strings(root.exclude ?? [], 'exclude') };
+}
+
+function parseTrends(value: unknown): TrendsConfig | undefined {
+  if (value === undefined) return undefined;
+  const { duplication, repeatedTests, deployments } = object(value, 'trends', ['duplication', 'repeatedTests', 'deployments']);
+  return {
+    ...(duplication !== undefined && { duplication: parseReport(duplication, 'trends.duplication', ['jscpd-json' as const]) }),
+    repeatedTests: repeatedTests === undefined ? [] : list(repeatedTests).map((r) => parseReport(r, 'trends.repeatedTests', RUN_FORMATS)),
+    ...(deployments !== undefined && { deployments: parseDeployments(deployments) }),
+  };
+}
+
+function parseDeployments(value: unknown): TrendsConfig['deployments'] {
+  const at = 'trends.deployments';
+  const d = object(value, at, ['workflow', 'step', 'reworkLabel', 'reworkSince', 'path']);
+  const text = (key: string) => {
+    const found = d[key];
+    if (typeof found !== 'string' || found.trim() === '') throw new UsageError(`${at}.${key} を文字列で書いてください`);
+    return found;
+  };
+  if (d.reworkSince !== undefined && (typeof d.reworkSince !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.reworkSince) || Number.isNaN(Date.parse(d.reworkSince)))) {
+    throw new UsageError(`${at}.reworkSince は YYYY-MM-DD の日付にしてください`);
+  }
+  return {
+    ...(d.reworkSince !== undefined && { reworkSince: d.reworkSince }),
+    workflow: text('workflow'), step: text('step'), reworkLabel: text('reworkLabel'), path: relativePath(d.path, `${at}.path`),
+  };
 }
 
 function parseMutationScore(value: unknown): Config['mutationScore'] {

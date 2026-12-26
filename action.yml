@@ -2,14 +2,20 @@ name: quality-meter
 description: 変更の品質を判定し、結果をジョブの要約に出す
 inputs:
   base:
-    description: 比較元のブランチかコミット
-    required: true
+    description: 比較元のブランチかコミット。command が check か requirements のときに必要
+    default: ''
   command:
-    description: check(変更の判定)か requirements(全 E2E の結果による要件の判定)
+    description: check(変更の判定)、requirements(全 E2E の結果による要件の判定)、trends(推移の記録と表示)のどれか
     default: check
   evidence:
     description: 要件ごとの証跡、目録、レポートを書く空のフォルダー。command が requirements のときだけ使える
     default: ''
+  history:
+    description: 推移の記録のファイル。trends では 1 件を加え、ほかでは承認者向けのレポートに推移を添える
+    default: ''
+  token:
+    description: trends で、デプロイの記録を読むためのトークン。actions、issues、pull-requests の読み取りの権限が必要
+    default: ${{ github.token }}
   report-only:
     description: true なら、判定が不合格でもジョブを失敗させない
     default: 'false'
@@ -41,8 +47,30 @@ runs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
         fi
+    - name: Record the trends
+      id: record
+      if: inputs.command == 'trends'
+      shell: bash
+      env:
+        QM_CLI: ${{ github.action_path }}/dist/cli.js
+        QM_HISTORY: ${{ inputs.history }}
+        QM_PDF: ${{ inputs.pdf }}
+        QM_REPORT: ${{ runner.temp }}/${{ inputs.report-name }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        rm -f "$QM_REPORT.html" "$QM_REPORT.pdf"
+        node "$QM_CLI" deployments
+        status=0
+        node "$QM_CLI" record --history "$QM_HISTORY" > "$RUNNER_TEMP/quality-trends.md" || status=$?
+        cat "$RUNNER_TEMP/quality-trends.md" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$status" = 2 ]; then exit 2; fi
+        args=(--history "$QM_HISTORY" --html "$QM_REPORT.html")
+        if [ "$QM_PDF" = true ]; then args+=(--pdf "$QM_REPORT.pdf"); fi
+        node "$QM_CLI" trends "${args[@]}"
+        exit "$status"
     - name: Judge the change
       id: judge
+      if: inputs.command != 'trends'
       shell: bash
       env:
         QM_CLI: ${{ github.action_path }}/dist/cli.js
@@ -51,11 +79,13 @@ runs:
         QM_TITLE: ${{ inputs.title }}
         QM_COMMAND: ${{ inputs.command }}
         QM_EVIDENCE: ${{ inputs.evidence }}
+        QM_HISTORY: ${{ inputs.history }}
         QM_PDF: ${{ inputs.pdf }}
         QM_REPORT: ${{ runner.temp }}/${{ inputs.report-name }}
       run: |
         status=0
         args=(--base "$QM_BASE" --markdown "$RUNNER_TEMP/quality-meter.md" --html "$QM_REPORT.html" "--title=$QM_TITLE")
+        if [ -n "$QM_HISTORY" ]; then args+=(--history "$QM_HISTORY"); fi
         if [ "$QM_PDF" = true ]; then args+=(--pdf "$QM_REPORT.pdf"); fi
         if [ -n "$QM_EVIDENCE" ]; then args+=(--evidence "$QM_EVIDENCE"); fi
         rm -f "$RUNNER_TEMP/quality-meter.md" "$QM_REPORT.html" "$QM_REPORT.pdf"
@@ -65,7 +95,7 @@ runs:
         exit "$status"
     - name: Keep the report
       id: html
-      if: always() && steps.judge.outcome != 'skipped'
+      if: always() && (steps.judge.outcome != 'skipped' || steps.record.outcome != 'skipped')
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         path: ${{ runner.temp }}/${{ inputs.report-name }}.html
@@ -73,7 +103,7 @@ runs:
         overwrite: true
         if-no-files-found: ignore
     - name: Keep the PDF report
-      if: always() && steps.judge.outcome != 'skipped' && inputs.pdf == 'true'
+      if: always() && (steps.judge.outcome != 'skipped' || steps.record.outcome != 'skipped') && inputs.pdf == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         path: ${{ runner.temp }}/${{ inputs.report-name }}.pdf

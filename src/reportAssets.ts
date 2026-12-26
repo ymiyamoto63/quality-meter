@@ -1,7 +1,7 @@
 /** 動きは画面だけに付ける。印刷、動きを減らす設定、スクリプトが動かない環境では、最初から最終の形で見せる。 */
 export const STYLE = `
-:root{color-scheme:light;--page:#f6f7f9;--card:#fff;--ink:#191919;--sub:#5c6066;--line:#e3e5e8;--data:#257de0;--track:#dbe8f8;--good:#0a8f1e;--bad:#cf2f31;--warn:#fbb315;--none:#7b8087;--good-bg:#e9f6eb;--bad-bg:#fcecec}
-@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0e0f11;--card:#191919;--ink:#efefef;--sub:#a5a8ad;--line:#303236;--data:#338ced;--track:#1d3049;--good:#0a8f1e;--bad:#d23a3b;--none:#6d7178;--good-bg:#12261a;--bad-bg:#2e1717}}
+:root{color-scheme:light;--page:#f6f7f9;--card:#fff;--ink:#191919;--sub:#5c6066;--line:#e3e5e8;--data:#257de0;--data2:#f47230;--track:#dbe8f8;--good:#0a8f1e;--bad:#cf2f31;--warn:#fbb315;--none:#7b8087;--good-bg:#e9f6eb;--bad-bg:#fcecec}
+@media screen and (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0e0f11;--card:#191919;--ink:#efefef;--sub:#a5a8ad;--line:#303236;--data:#338ced;--data2:#e76624;--track:#1d3049;--good:#0a8f1e;--bad:#d23a3b;--none:#6d7178;--good-bg:#12261a;--bad-bg:#2e1717}}
 *{box-sizing:border-box;margin:0;padding:0}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 body{background:var(--page);color:var(--ink);font:16px/1.75 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic UI",Meiryo,sans-serif;line-break:strict;overflow-wrap:anywhere}
@@ -88,7 +88,28 @@ th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1p
 th{color:var(--sub);font-weight:600}
 th:not(:last-child),td:not(:last-child){white-space:nowrap}
 .num{text-align:right;font-variant-numeric:tabular-nums}
+.note p+p,.trends>p{margin-top:4px}
+.now{display:grid;grid-template-columns:8em 8em 1fr;gap:0 16px;align-items:center;margin-top:12px}
+.now .count{grid-column:3;margin:0;color:var(--sub);font-size:14px}.now .count:empty{display:none}
+.key{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:8px;vertical-align:middle}
+.key.s1,.dot.s1{background:var(--data)}.key.s2,.dot.s2{background:var(--data2)}
+.now .area{white-space:nowrap}
+.chart{margin:28px 0 4px;padding-left:44px;font-size:13px;color:var(--sub);line-height:1.4}
+.plot{position:relative;height:150px}
+.plot svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot polyline{stroke-width:2;vector-effect:non-scaling-stroke}
+polyline.s1{stroke:var(--data)}polyline.s2{stroke:var(--data2)}
+.grid{position:absolute;left:0;right:0;border-top:1px solid var(--line)}
+.grid span{position:absolute;right:100%;margin-right:8px;transform:translateY(-55%);white-space:nowrap}
+.dot{position:absolute;border-radius:50%;border:2px solid var(--card);box-sizing:content-box;width:8px;height:8px;margin:-6px 0 0 -6px}
+.hit{position:absolute;top:0;bottom:0}
+.hit:hover::before{content:"";position:absolute;left:var(--at);top:0;bottom:0;border-left:1px solid var(--sub)}
+.days{position:relative;height:18px;margin-top:8px}
+.days span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.days .first{transform:none}.days .last{transform:translateX(-100%)}
+.history th{white-space:normal}
 @media screen and (max-width:640px){
+.now{grid-template-columns:1fr auto}.now>.figure,.now>.count{grid-column:1/-1}
 main{padding:20px 16px 48px}
 h1{font-size:20px}
 .verdict{padding:24px 20px;gap:16px 16px}
@@ -108,10 +129,13 @@ h3 .area{display:block;margin-left:0}
 .moving .tiles li{animation:pop .35s calc(.6s + var(--i)*50ms) ease-out both}
 .moving .row .fill{animation:grow .9s ease-out both paused}
 .moving .row .dots i{animation:pop .25s calc(.3s + var(--i)*25ms) ease-out both paused}
-.moving .row.seen .fill,.moving .row.seen .dots i{animation-play-state:running}
+.moving .chart svg{animation:reveal 1s ease-out both paused}
+.moving .chart .dot{animation:pop .3s .8s ease-out both paused}
+.moving .chart.seen svg,.moving .chart.seen .dot,.moving .row.seen .fill,.moving .row.seen .dots i{animation-play-state:running}
 article:target{animation:mark 1.6s ease-out}
 }
 @keyframes pop{from{opacity:0;transform:scale(.4)}}
+@keyframes reveal{from{clip-path:inset(-10px 100% -10px -10px)}to{clip-path:inset(-10px)}}
 @keyframes draw{from{stroke-dashoffset:24}}
 @keyframes grow{from{transform:scaleX(0)}}
 @keyframes mark{from{border-color:var(--data);box-shadow:0 0 0 3px var(--track)}}
@@ -126,6 +150,8 @@ article h3,.meaning{break-after:avoid}
 .meter{margin-bottom:30px}
 dl div{padding:2px 0;grid-template-columns:11em 1fr}
 main{max-width:none;padding:0}
+.plot{height:110px}
+.chart{margin-top:20px;font-size:8.5pt}
 button,#tip{display:none}
 section,details{margin-top:24px}
 h2{break-after:avoid}
@@ -133,7 +159,7 @@ h2{break-after:avoid}
 .verdict{padding:24px}
 .emblem{width:104px;height:104px}
 .media{grid-template-columns:minmax(0,1fr);gap:4px}
-.evidence{break-before:page;margin-top:0}
+.trends,.evidence{break-before:page;margin-top:0}
 .shown{margin-top:6px}
 figure img{max-height:70mm;width:auto;max-width:100%}
 .technical{break-before:page}
@@ -149,7 +175,7 @@ export const SCRIPT = `
       for (const e of entries) if (e.isIntersecting) { e.target.classList.add('seen'); observer.unobserve(e.target); }
     }, { threshold: 0.3 });
     root.classList.add('moving');
-    document.querySelectorAll('.row').forEach((row) => observer.observe(row));
+    document.querySelectorAll('.row,.chart').forEach((row) => observer.observe(row));
   }
 
   const details = document.querySelector('details');
@@ -160,7 +186,7 @@ export const SCRIPT = `
 
   let tip;
   const hide = () => { tip?.remove(); tip = undefined; };
-  const show = (tile) => {
+  const show = (tile, x) => {
     hide();
     tip = document.createElement('div');
     tip.id = 'tip';
@@ -168,7 +194,7 @@ export const SCRIPT = `
     tip.textContent = tile.dataset.tip;
     document.body.append(tip);
     const at = tile.getBoundingClientRect();
-    const left = at.left + at.width / 2 - tip.offsetWidth / 2;
+    const left = (x ?? at.left + at.width / 2) - tip.offsetWidth / 2;
     tip.style.left = Math.max(8, Math.min(left, root.clientWidth - tip.offsetWidth - 8)) + 'px';
     tip.style.top = (at.top > tip.offsetHeight + 8 ? at.top - tip.offsetHeight - 8 : at.bottom + 8) + 'px';
   };
@@ -177,6 +203,13 @@ export const SCRIPT = `
     tile.addEventListener('focus', () => show(tile));
     tile.addEventListener('mouseleave', hide);
     tile.addEventListener('blur', hide);
+  });
+  document.querySelectorAll('.hit').forEach((hit) => {
+    hit.addEventListener('pointerenter', () => {
+      const at = hit.getBoundingClientRect();
+      show(hit, at.left + (at.width * parseFloat(hit.style.getPropertyValue('--at'))) / 100);
+    });
+    hit.addEventListener('pointerleave', hide);
   });
   addEventListener('scroll', hide, { passive: true });
 })();
