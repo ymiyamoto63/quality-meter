@@ -26,6 +26,10 @@ requirements:
   reports: [frontend/reports/playwright.json]
   # 必須の基準ごとに、画面ショットと動画の両方を求める
   evidence: [screenshot, video]
+# 重要ロジックを、形式検証でどこまで確かめたか
+verification:
+  logic: quality-meter-logic.yml
+  reports: { format: jbmc-json, path: "verification/jbmc/*.json" }
 gates:
   branchCoverage: { min: 80 }
   mutationScore: { min: 70, criticalMin: 90 }

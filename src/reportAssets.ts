@@ -32,6 +32,7 @@ svg{fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-l
 .tile{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:8px;color:#fff}
 .tile svg{width:24px;height:24px}
 .tile.pass,.badge.pass i{background:var(--good)}
+.badge.tested i{background:var(--data)}
 .tile.fail,.badge.fail i{background:var(--bad)}
 .tile.not_measured,.badge.not_measured i{background:var(--warn);color:#0b0b0b}
 .tile.not_applicable,.badge.not_applicable i{background:var(--none)}

@@ -1,0 +1,15 @@
+# 重要ロジックと、いつも成り立つべき性質。approved は、人が重要と指定した日
+version: 1
+logic:
+  - id: order-policy
+    name: 注文できる数量の判断
+    risk: 在庫より多い注文を受けてしまう
+    approved: 2026-12-26
+    code: [backend/src/main/java/com/example/order/OrderPolicy.java]
+    properties:
+      - text: 注文を認めるのは、数量が 1 以上で在庫以下のときだけ
+        by: code-proof
+        name: com.example.order.OrderPolicyProof.neverSellsMoreThanStock
+        reached: com.example.order.OrderPolicyProof.someOrderIsAccepted
+      # まだ確かめる方法がない性質も、by を省いて書く
+      - text: 同時に注文しても、合計が在庫を超えない
