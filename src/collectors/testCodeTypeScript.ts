@@ -5,10 +5,11 @@ const TEST = new Set(['test', 'it', 'xit', 'xtest', 'fit']);
 const GROUP = new Set(['describe', 'suite', 'xdescribe', 'fdescribe']);
 const ALIAS: Record<string, string> = { xit: 'skip', xtest: 'skip', xdescribe: 'skip', fit: 'only', fdescribe: 'only' };
 const MARKER = new Set(['skip', 'todo', 'fails', 'fail', 'fixme', 'only', 'skipIf', 'runIf']);
+const HOOK = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll']);
 const NOT_DEFINITION = new Set(['beforeEach', 'afterEach', 'beforeAll', 'afterAll', 'use', 'extend', 'step', 'info', 'expect']);
 const EXPECT = /^(expect(\.(soft|poll|element))?|expectTypeOf)$/;
 const WEAK = new Set(['toBeTruthy', 'toBeFalsy', 'toBeDefined', 'toHaveBeenCalled', 'toBeInstanceOf', 'toBeTypeOf', 'toBeAttached', 'ok', 'exist']);
-const PARTIAL = /^(toContain|toMatch|toBeGreater|toBeLess|toBeCloseTo|toHaveProperty$|toMatch.*Snapshot|toHaveBeenCalledTimes$|include|match)/;
+const PARTIAL = /^(toBe(Visible|Hidden)$|toContain|toMatch|toBeGreater|toBeLess|toBeCloseTo|toHaveProperty$|toMatch.*Snapshot|toHaveBeenCalledTimes$|include|match)/;
 const LOOSE_VALUE = /\bexpect\.(any|anything|objectContaining|arrayContaining|stringContaining|stringMatching|closeTo)\b/;
 const FUNCTION = new Set(['arrow_function', 'function_expression', 'function']);
 
@@ -18,16 +19,16 @@ interface Definition { group: boolean; title: string; body?: Node; markers: stri
 export function readTypeScript(root: Node): Omit<TestFile, 'broken'> {
   const functions = localFunctions(root);
   const tests: TestCase[] = [];
-  const visit = (node: Node, names: string[], outer: string[]): void => {
+  const visit = (node: Node, names: string[], outer: string[], shared: Assertion[]): void => {
     const def = definition(node);
     if (!def) {
-      for (const child of named(node)) visit(child, names, outer);
+      for (const child of named(node)) visit(child, names, outer, shared);
       return;
     }
     const path = [...names, def.title];
     const markers = [...outer, ...def.markers, ...(def.body ? skipCalls(def.body) : [])];
     if (def.group) {
-      if (def.body) visit(def.body, path, markers);
+      if (def.body) visit(def.body, path, markers, [...shared, ...hookAssertions(def.body, functions)]);
       return;
     }
     tests.push({
@@ -35,11 +36,12 @@ export function readTypeScript(root: Node): Omit<TestFile, 'broken'> {
       line: lineOf(node),
       markers,
       assertions: def.body ? assertionsIn(def.body, functions, new Set()) : [],
+      shared,
       cases: def.cases,
       body: flat(def.body),
     });
   };
-  visit(root, [], skipCalls(root));
+  visit(root, [], skipCalls(root), hookAssertions(root, functions));
   const mocks = calls(root).filter((c) => /^(vi|jest)\.(mock|doMock|stubGlobal)$/.test(flat(c.childForFieldName('function'))));
   return { tests, mocks: mocks.map((m) => `${flat(m.childForFieldName('function'))}(${flat(args(m)[0])})`) };
 }
@@ -130,6 +132,19 @@ function skipCalls(scope: Node): string[] {
   return found;
 }
 
+/** その範囲に直接書かれた beforeEach などの検証は、テストのたびに実行される。 */
+function hookAssertions(scope: Node, functions: Functions): Assertion[] {
+  const isHook = (node: Node): boolean => {
+    const { root, members } = unfold(node.childForFieldName('function'));
+    return members.length === 0 ? HOOK.has(root) : TEST.has(root) && HOOK.has(members.at(-1)!);
+  };
+  const block = FUNCTION.has(scope.type) ? scope.childForFieldName('body') : scope;
+  return named(block)
+    .flatMap((statement) => (statement.type === 'expression_statement' ? named(statement) : []))
+    .filter((node) => node.type === 'call_expression' && isHook(node))
+    .flatMap((node) => args(node).flatMap((a) => assertionsIn(a, functions, new Set())));
+}
+
 function localFunctions(root: Node): Functions {
   const functions: Functions = new Map();
   for (const node of root.descendantsOfType(['function_declaration', 'variable_declarator'])) {
@@ -193,6 +208,8 @@ function expectChain(node: Node): { assertion: Assertion[]; rest: Node[] } | und
 
 function strengthOf(matcher: string, negated: boolean, expected: string, actual: Node | undefined): Strength {
   if (WEAK.has(matcher) || (negated && expected !== '')) return 0;
+  // toHaveCount(0) は「ない」ことだけを確かめる。toBeHidden と同じ強さとみなす
+  if (matcher === 'toHaveCount' && expected === '0') return 1;
   if (PARTIAL.test(matcher) || LOOSE_VALUE.test(expected) || isLooseCondition(actual)) return 1;
   return /^toThrow/.test(matcher) && expected === '' ? 1 : 2;
 }

@@ -81,6 +81,8 @@ files=$(qm mutation-targets --base origin/main --project frontend)
 | `caseRemoved` | `test.each` や `@ValueSource` に直接書いた入力が減った |
 | `measurementExcluded` | `v8 ignore`、`@Generated`、`Stryker disable`、`@SuppressFBWarnings` が増えた |
 
+`beforeEach` や `@BeforeEach` などの前後の処理へ移した検証は、減ったとみなしません。前後の処理の検証そのものが減ったら、1 件として数えます。
+
 名前の変更とファイルの移動は、テストの本文の一致度で追います。期待値の変更とモックの追加は、合否に数えずに知らせます。
 
 ### 要件充足率
@@ -116,7 +118,7 @@ feature: ORDER
 ## 対象アプリ側の準備
 
 - **Vitest:** `coverage.reporter` に `json` を加え、`coverage.include` を必ず設定します。設定しないと、どのテストからも読み込まれないファイルがレポートに現れません。
-- **StrykerJS:** `json` レポーターを使います。
+- **StrykerJS:** `json` レポーターを使います。ソースコードを文字列として読むテストは、変異を入れたコードで失敗するため、StrykerJS 用の Vitest の設定で外します。
 - **PIT:** `outputFormats` に `XML` を指定します。`targetClasses` を pom.xml に書くと、コマンドで絞れなくなります。
 - **ESLint:** `@microsoft/eslint-formatter-sarif` で出力します。指摘があると終了コードが 1 になるため、CI では続けて判定が動くようにします。
 - **SpotBugs:** Maven プラグインの `sarifOutput` を有効にします。
@@ -124,13 +126,27 @@ feature: ORDER
 - **dependency-cruiser:** `--output-type json` で出力します。プロジェクトのルートで実行します。
 - **ArchUnit、Spring Modulith:** `mvn -Dmaven.test.failure.ignore=true test` で実行します。違反でビルドが止まると、後のレポートが作られません。テストの失敗そのものは、別の手順で不合格にしてください。このツールはテストの成否を判定しません。
 - **Playwright:** `json` レポーターで出力します。`forbidOnly` も有効にしてください。
+- **レポートを出せないプロジェクト:** 静的解析、アーキテクチャ規則、ミューテーションテストは、レポートの指定を省けます。省いた判定は、合格ではなく「対象なし」と理由を出します。Error Prone のようにビルドを止める検査だけを使うときも、`sarif` を省きます。
 - **CI:** 比較元のコミットが必要なため、履歴を取得します(GitHub Actions では `fetch-depth: 0`)。
+
+### GitHub Actions
+
+レポートを作った後の手順で、このリポジトリをアクションとして呼びます。結果はジョブの要約に出ます。
+
+```yaml
+- uses: ymiyamoto63/quality-meter@<コミットの SHA>
+  with:
+    base: ${{ github.event.pull_request.base.sha }}
+    report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
+```
+
+このリポジトリが非公開の間は、呼べるのは同じ所有者の非公開リポジトリだけです。Settings > Actions > General > Access で利用を許可してください。公開リポジトリからは呼べません。
 
 ## 既知の制約
 
 - Vue の `v-model` などは、コンパイル時に作られた分岐も数えます。
 - ESLint などのツール側の設定で規則を外す変更は検知しません。ArchUnit や dependency-cruiser の規則の中身、Vitest の対象ファイルの設定も同じです。これらも CODEOWNERS で保護してください。
-- 別のファイルにある共通関数の中の検証は、数に含めません。`beforeEach` などの前後処理の検証も同じです。
+- 別のファイルにある共通関数の中の検証は、数に含めません。
 - 複数のテストを `test.each` にまとめると、テストの削除とみなします。例外で通してください。
 - `typescript-eslint` 8.77 は TypeScript 7 に対応していないため、検証用アプリでは 6.0 を使っています。
 

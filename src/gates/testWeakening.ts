@@ -33,6 +33,7 @@ export function judgeTestWeakening(
     detected.push({ file: test.file, line: test.line, rule: 'testRemoved', target: test.name, message: `テストがなくなりました: ${test.name}(行番号は変更前)` });
   }
   for (const [old, now] of pairs) compare(old, now, detected, notices);
+  detected.push(...sharedRemoved(pairs));
   // 新しいテストに付いた only も、既存のテストを止める
   for (const test of added.filter((t) => t.markers.includes('only'))) detected.push(disabled(test, ['only']));
 
@@ -101,7 +102,9 @@ function compare(old: Located, now: Located, detected: Finding[], notices: Findi
   if (old.cases !== undefined && now.cases !== undefined && now.cases < old.cases) {
     detected.push({ ...place, rule: 'caseRemoved', message: `テストの入力が ${old.cases} 件から ${now.cases} 件に減りました: ${now.name}` });
   }
-  if (now.assertions.length < old.assertions.length) {
+  // 前後の処理へ移した検証は、減ったとみなさない
+  const moved = Math.max(0, now.shared.length - old.shared.length);
+  if (now.assertions.length + moved < old.assertions.length) {
     detected.push({
       ...place, rule: 'assertionRemoved',
       message: `検証が ${old.assertions.length} 件から ${now.assertions.length} 件に減りました: ${now.name}`,
@@ -115,6 +118,19 @@ function compare(old: Located, now: Located, detected: Finding[], notices: Findi
       notices.push({ ...place, message: `期待する内容が変わりました(${change}): ${now.name}` });
     }
   }
+}
+
+/** 前後の処理の検証の減少。同じ範囲のテストの数だけ繰り返さず、1 件にまとめる。テストの本文へ移したものは除く。 */
+function sharedRemoved(pairs: [Located, Located][]): Finding[] {
+  const found = new Map<string, Finding>();
+  for (const [old, now] of pairs) {
+    const lost = old.shared.length - now.shared.length;
+    if (lost <= 0 || now.assertions.length - old.assertions.length >= lost) continue;
+    const target = `${now.name.split(' > ').slice(0, -1).join(' > ') || now.file} の前後の処理`;
+    const message = `前後の処理の検証が ${old.shared.length} 件から ${now.shared.length} 件に減りました: ${target}`;
+    found.set(`${now.file} ${target}`, { file: now.file, line: now.line, rule: 'assertionRemoved', target, message });
+  }
+  return [...found.values()];
 }
 
 /** 変わった検証だけを、同じ対象どうし、残りは強い順に組にする。書き直しで順序が変わっても、全体の強さが保たれていれば緩和とみなさない。 */

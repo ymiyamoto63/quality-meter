@@ -3,6 +3,7 @@ import { flat, isLiteral, isLooseCondition, lineOf, named, type Assertion, type 
 
 const TEST = new Set(['Test', 'ParameterizedTest', 'RepeatedTest', 'TestFactory', 'TestTemplate', 'ArchTest', 'Property', 'Example']);
 const MARKER = /^(Disabled|Enabled|Ignore$|ArchIgnore$)/;
+const HOOK = /^(Before|After)(Each|All)?$/;
 const MOCK = /^(MockitoBean|MockitoSpyBean|MockBean|SpyBean|Mock|Spy)$/;
 const SOURCE = /^(ValueSource|CsvSource|EnumSource)$/;
 const TYPES = ['class_declaration', 'record_declaration', 'enum_declaration', 'interface_declaration'];
@@ -16,20 +17,28 @@ const PARTIAL = /^(contains(?!Exactly|Only|Entry$|Entries)\w*|doesNotContain\w*|
 const LOOSE_VALUE = /(?<![\w.])((Argument)?Matchers\.|Mockito\.)?(any\w*|notNull|isNotNull|notNullValue|not|containsString|startsWith|greaterThan\w*|lessThan\w*|atLeast\w*|atMost\w*)\(/;
 const BROAD_EXCEPTION = /^(Exception|RuntimeException|Throwable|Error)\.class$/;
 
-type Methods = Map<string, Node>;
+/** 同じ名前のメソッド(オーバーロード)をすべて持つ。 */
+type Methods = Map<string, Node[]>;
 interface Call { name: string; args: Node[]; object: Node | null }
 
 export function readJava(root: Node): Omit<TestFile, 'broken'> {
   const methods: Methods = new Map();
   for (const m of root.descendantsOfType('method_declaration')) {
-    if (m && !annotations(m).some((a) => TEST.has(a.name))) methods.set(m.childForFieldName('name')!.text, m.childForFieldName('body') ?? m);
+    if (m && !annotations(m).some((a) => TEST.has(a.name))) {
+      const name = m.childForFieldName('name')!.text;
+      methods.set(name, [...(methods.get(name) ?? []), m]);
+    }
   }
   const tests: TestCase[] = [];
-  const visit = (node: Node, names: string[], outer: string[]): void => {
+  const visit = (node: Node, names: string[], outer: string[], shared: Assertion[]): void => {
     if (TYPES.includes(node.type)) {
       const path = [...names, node.childForFieldName('name')!.text];
       const markers = [...outer, ...markersOf(node)];
-      for (const child of named(node.childForFieldName('body'))) visit(child, path, markers);
+      const members = named(node.childForFieldName('body'));
+      // 前後の処理の検証は、テストのたびに実行される
+      const hooks = members.filter((m) => m.type === 'method_declaration' && annotations(m).some((a) => HOOK.test(a.name)));
+      const inherited = [...shared, ...hooks.flatMap((h) => assertionsIn(h.childForFieldName('body') ?? h, methods, new Set([h.id])))];
+      for (const child of members) visit(child, path, markers, inherited);
       return;
     }
     if (node.type !== 'method_declaration' && node.type !== 'field_declaration') return;
@@ -46,12 +55,13 @@ export function readJava(root: Node): Omit<TestFile, 'broken'> {
       markers: [...outer, ...markersOf(node), ...(body ? assumptions(body) : [])],
       assertions: isRule
         ? [{ subject: name, matcher: 'ArchTest', expected: flat(body), strength: 2 }]
-        : body ? assertionsIn(body, methods, new Set()) : [],
+        : body ? assertionsIn(body, methods, new Set([node.id])) : [],
+      shared,
       cases: countCases(attached),
       body: flat(body),
     });
   };
-  for (const child of named(root)) visit(child, [], []);
+  for (const child of named(root)) visit(child, [], [], []);
 
   const mocks = root.descendantsOfType(['field_declaration', 'formal_parameter']).flatMap((n) =>
     n ? annotations(n).filter((a) => MOCK.test(a.name)).map((a) => `@${a.name} ${flat(n.childForFieldName('type'))}`) : [],
@@ -90,7 +100,7 @@ function countCases(attached: { name: string; node: Node }[]): number | undefine
   }, 0);
 }
 
-function assertionsIn(node: Node, methods: Methods, seen: Set<string>): Assertion[] {
+function assertionsIn(node: Node, methods: Methods, seen: Set<number>): Assertion[] {
   if (node.type !== 'method_invocation') return named(node).flatMap((n) => assertionsIn(n, methods, seen));
 
   const chain: Call[] = [];
@@ -104,8 +114,7 @@ function assertionsIn(node: Node, methods: Methods, seen: Set<string>): Assertio
 
   const isLocal = methods.has(first.name) && (first.object === null || first.object.type === 'this');
   if (isLocal) {
-    const inner = seen.has(first.name) ? [] : assertionsIn(methods.get(first.name)!, methods, new Set([...seen, first.name]));
-    return [...inner, ...nested];
+    return [...called(first, methods, seen), ...nested];
   }
   if (FLUENT.test(first.name) && first.args.length < 2) {
     // satisfies(x -> assertThat(x)...) は、内側の検証だけを数える
@@ -113,6 +122,15 @@ function assertionsIn(node: Node, methods: Methods, seen: Set<string>): Assertio
     return [...fluent(first, own), ...nested];
   }
   return [...chain.filter((c) => ASSERTION.test(c.name)).flatMap((c) => single(c, node)), ...nested];
+}
+
+/** 呼ばれたメソッドの中の検証。引数の数で決まらないときは、検証が最も少ないものとみなす。 */
+function called(call: Call, methods: Methods, seen: Set<number>): Assertion[] {
+  const all = methods.get(call.name)!;
+  const sameCount = all.filter((m) => named(m.childForFieldName('parameters')).length === call.args.length);
+  return (sameCount.length > 0 ? sameCount : all)
+    .map((m) => (seen.has(m.id) ? [] : assertionsIn(m.childForFieldName('body') ?? m, methods, new Set([...seen, m.id]))))
+    .reduce((least, found) => (found.length < least.length ? found : least));
 }
 
 function fluent(first: Call, later: Call[]): Assertion[] {

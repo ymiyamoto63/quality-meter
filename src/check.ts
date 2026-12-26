@@ -28,6 +28,7 @@ const FRONTEND = /(?<!\.d)\.(ts|tsx|js|jsx|mts|mjs|vue)$/;
 const SOURCE = { 'jacoco-xml': JAVA, 'pit-xml': JAVA, 'vitest-json': FRONTEND, 'stryker-json': FRONTEND };
 /** 測定から外すコメントと注釈。JaCoCo は、名前に Generated を含む注釈が付いたコードを除外する。 */
 const EXCLUSION = /\b(v8|c8|istanbul)\s+ignore\b|\bStryker\s+disable\b|@[\w.]*Generated\b|@[\w.]*SuppressFBWarnings\b/;
+const NO_REPORT = '設定にレポートの指定がないため、判定していません';
 const ANY_SOURCE = /\.(java|ts|tsx|js|jsx|mts|mjs|vue)$/;
 
 /** @param today 例外の期限と比べる日付(YYYY-MM-DD)。 */
@@ -115,6 +116,7 @@ function changedSources({ changes, excluded }: Context, project: ProjectConfig, 
 }
 
 function measureMutationScore(context: Context, project: ProjectConfig): GateResult | string {
+  if (project.mutation.length === 0) return NO_REPORT;
   const { root, config } = context;
   const sources = changedSources(context, project, project.mutation.map((m) => SOURCE[m.format]));
   if (sources.size === 0) return '対象のソースに変更がありません';
@@ -171,6 +173,7 @@ function parseCoverage(root: string, project: ProjectConfig, report: CoverageRep
 }
 
 function measureStaticAnalysis(context: Context, project: ProjectConfig): GateResult | string {
+  if (project.sarif.length === 0) return NO_REPORT;
   const touched = touchedIn(context, project);
   if (touched.length === 0) return 'プロジェクトに変更がありません';
   const issues = readIssues(context, project, newestChange(context.root, touched));
@@ -183,6 +186,7 @@ function measureStaticAnalysis(context: Context, project: ProjectConfig): GateRe
 }
 
 function measureArchitecture(context: Context, project: ProjectConfig): GateResult | string {
+  if (project.architecture.length === 0) return NO_REPORT;
   const touched = touchedIn(context, project);
   if (touched.length === 0) return 'プロジェクトに変更がありません';
   const issues = readViolations(context, project, newestChange(context.root, touched));

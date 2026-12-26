@@ -61,3 +61,34 @@ jobs:
           java-version: 25
           cache: maven
       - run: mvn -B -ntp test spotbugs:spotbugs
+
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: tool
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Copy the sample app into a repository of its own, with a change that has no reports
+        run: |
+          cp -r tool/examples/sample-app/. .
+          printf 'tool/\n' >> .gitignore
+          git init -q -b main
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm base
+          file=$(git ls-files 'frontend/src/*.ts' | grep -vE 'spec|main' | head -1)
+          printf '\nexport const added = (n: number) => (n > 0 ? 1 : 2)\n' >> "$file"
+      - uses: ./tool
+        with:
+          base: main
+          report-only: true
+      - id: strict
+        continue-on-error: true
+        uses: ./tool
+        with:
+          base: main
+      - if: steps.strict.outcome != 'failure'
+        run: exit 1
