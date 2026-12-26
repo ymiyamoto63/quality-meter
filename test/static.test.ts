@@ -34,9 +34,9 @@ describe('parseSarif', () => {
   ])('%sを、指摘なしと取り違えない', (_, text) => expect(() => parseSarif(text)).toThrow());
 });
 
-test('静的解析を判定するなら、すべてのプロジェクトにレポートの指定が必要', () => {
+test('静的解析を判定するなら、レポートの指定が1つは必要', () => {
   const yaml = 'version: 1\nprojects:\n  p: { root: ., coverage: { format: jacoco-xml, path: j } }\ngates:\n  branchCoverage: { min: 0 }\n  staticAnalysis: { maxNew: 0, severity: error }\n';
-  expect(() => parseConfig(yaml)).toThrow('projects.p.sarif');
+  expect(() => parseConfig(yaml)).toThrow('sarif に静的解析のレポート');
 });
 
 test('壊れた記録を、記録なしと取り違えない', () => expect(() => parseBaseline('{}')).toThrow());
@@ -66,6 +66,15 @@ describe('判定', () => {
   });
   afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
+  test('レポートの指定がないプロジェクトは、合格ではなく対象なしとして理由を出す', () => {
+    write('quality-meter.yml', 'version: 1\nprojects:\n  p: { root: ., coverage: { format: vitest-json, path: out/c.json }, sarif: [out/r.sarif] }\n  q: { root: other, coverage: { format: vitest-json, path: out/c.json } }\ngates:\n  branchCoverage: { min: 0 }\n  staticAnalysis: { maxNew: 0, severity: error }\n');
+    git('add', '-A');
+    git('commit', '-qm', 'two');
+    git('switch', '-qc', 'two');
+    write('other/a.ts', 'x');
+    const other = check(repo, 'work').gates.find((g) => g.id === 'staticAnalysis' && g.project === 'q');
+    expect(other).toMatchObject({ status: 'not_applicable', reason: '設定にレポートの指定がないため、判定していません' });
+  });
   test('行がずれただけの既存の指摘は、新規に数えない', () => {
     write(A, 'class A {\n\n\n    bad();\n}\n');
     report(at('app/A.java', 4));

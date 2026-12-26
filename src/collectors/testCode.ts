@@ -20,6 +20,8 @@ export interface TestCase {
   /** 実行を止めたり絞ったりする指定。外側の describe やクラスに付いたものも含む。 */
   markers: string[];
   assertions: Assertion[];
+  /** 前後の処理(beforeEach など)にある検証。同じ範囲のテストすべてに共通する。 */
+  shared: Assertion[];
   /** 直接書かれた入力の件数。数えられなければ undefined。 */
   cases?: number;
   body: string;

@@ -89,11 +89,11 @@ export function parseConfig(text: string): Config {
   const architecture = gates.architecture === undefined ? undefined : { maxNew: limit(gates.architecture, 'architecture', 'maxNew') };
   const testWeakening =
     gates.testWeakening === undefined ? undefined : { maxUnexplained: limit(gates.testWeakening, 'testWeakening', 'maxUnexplained') };
-  if (staticAnalysis) requireAll(projects, 'sarif', '静的解析のレポート');
-  if (architecture) requireAll(projects, 'architecture', 'アーキテクチャ規則のレポート');
+  if (staticAnalysis) requireSome(projects, 'sarif', '静的解析のレポート');
+  if (architecture) requireSome(projects, 'architecture', 'アーキテクチャ規則のレポート');
   if (testWeakening) requireAll(projects, 'tests', 'テストコードの場所');
   const mutationScore = gates.mutationScore === undefined ? undefined : parseMutationScore(gates.mutationScore);
-  if (mutationScore) requireAll(projects, 'mutation', 'ミューテーションテストのレポート');
+  if (mutationScore) requireSome(projects, 'mutation', 'ミューテーションテストのレポート');
   const requirements = parseRequirements(root.requirements, gates.requirements);
   if (requirements) requireAll(projects, 'tests', 'テストコードの場所');
   return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, exclude: strings(root.exclude ?? [], 'exclude') };
@@ -127,9 +127,14 @@ function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | 
   };
 }
 
-function requireAll(projects: ProjectConfig[], key: 'sarif' | 'mutation' | 'architecture' | 'tests', what: string): void {
+function requireAll(projects: ProjectConfig[], key: 'tests', what: string): void {
   const silent = projects.find((p) => p[key].length === 0);
   if (silent) throw new UsageError(`projects.${silent.name}.${key} に${what}を書いてください`);
+}
+
+/** レポートを出せないプロジェクトがあってもよい。その判定は「対象なし」として結果に理由を出す。 */
+function requireSome(projects: ProjectConfig[], key: 'sarif' | 'mutation' | 'architecture', what: string): void {
+  if (projects.every((p) => p[key].length === 0)) throw new UsageError(`1つ以上のプロジェクトの ${key} に${what}を書いてください`);
 }
 
 function limit(value: unknown, gate: string, key: string): number {
