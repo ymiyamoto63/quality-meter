@@ -14,6 +14,22 @@ export class Git {
     return this.git('rev-parse', 'HEAD').trim();
   }
 
+  /** HEAD のコミットの件名。 */
+  subject(): string {
+    return this.git('log', '-1', '--format=%s').trim();
+  }
+
+  /** リモートの名前を優先する。作業場所のフォルダー名は、リポジトリの名前と違うことがあるため。 */
+  repositoryName(): string {
+    let remote = '';
+    try {
+      remote = this.git('remote', 'get-url', 'origin').trim();
+    } catch {
+      // origin がないリポジトリでも使えるようにする
+    }
+    return path.basename(remote.replace(/\/+$/, ''), '.git') || path.basename(this.root);
+  }
+
   mergeBase(ref: string): string {
     // ref が "-" で始まってもオプションとして解釈させない
     const commit = this.git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();

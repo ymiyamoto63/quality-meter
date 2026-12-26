@@ -29,6 +29,19 @@ node <quality-meter の場所>/dist/cli.js requirements --base origin/main
 
 終了コードは、合格が 0、不合格が 1、設定や実行の誤りが 2 です。
 
+### 承認者向けのレポート
+
+`--html` と `--pdf` を付けると、開発の手法を知らない承認者にも読めるレポートを作ります。`check` と `requirements` のどちらでも使えます。
+
+```bash
+node <quality-meter の場所>/dist/cli.js check --base origin/main --html report.html --pdf report.pdf --title "変更の題名"
+```
+
+- 総合判定、不合格の理由と次にすること、検査ごとの結果を、図と平易な言葉で示します。開発担当向けの詳細は最後にまとめます。
+- HTML は 1 つのファイルで完結し、ネットワークがなくても開けます。画面の「PDF に保存・印刷」からも PDF にできます。
+- `--pdf` には Chrome、Chromium、Edge のどれかと、日本語のフォントが必要です。自動で見つからなければ、環境変数 `QM_BROWSER` に実行ファイルのパスを書きます。
+- `--title` を省くと、最新のコミットの件名を出します。
+
 静的解析の指摘やアーキテクチャ規則の違反がすでにある場合は、最初に `qm baseline` で `quality-meter-baseline.json` に記録します。以後は、記録にないものだけを新規と数えます。
 
 設定は、対象リポジトリのルートの `quality-meter.yml` に書きます。例は [examples/sample-app/quality-meter.yml](examples/sample-app/quality-meter.yml) にあります。
@@ -139,6 +152,8 @@ feature: ORDER
     base: HEAD^1 # pull request の merge commit の親。先に進んだ main の変更を含めない
     report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
 ```
+
+承認者向けのレポートも作り、実行結果の成果物に残します。ジョブの要約から開けます。`pdf: true` を付けると PDF も残します。題名には pull request の題名を使います。1 回の実行で複数回呼ぶときは、`report-name` を変えてください。
 
 `actions/checkout` は `fetch-depth: 0` で実行します。Node.js は 22 以上が必要です。
 

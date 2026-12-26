@@ -1,6 +1,6 @@
 import type { CheckResult, Finding, GateResult, GateStatus } from './types.js';
 
-const NAME: Record<GateResult['id'], string> = {
+export const NAME: Record<GateResult['id'], string> = {
   branchCoverage: 'ブランチカバレッジ',
   mutationScore: 'ミューテーションスコア',
   staticAnalysis: '静的解析',
@@ -10,7 +10,7 @@ const NAME: Record<GateResult['id'], string> = {
   requirements: '要件充足率',
 };
 
-const PERCENT: GateResult['id'][] = ['branchCoverage', 'mutationScore', 'requirements'];
+export const PERCENT: GateResult['id'][] = ['branchCoverage', 'mutationScore', 'requirements'];
 
 const LABEL: Record<GateStatus, string> = {
   pass: '合格',
