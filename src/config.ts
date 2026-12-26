@@ -6,11 +6,15 @@ export const CONFIG_FILE = 'quality-meter.yml';
 
 export type CoverageFormat = 'jacoco-xml' | 'vitest-json';
 
-export interface CoverageReport {
-  format: CoverageFormat;
+export interface Report<F> {
+  format: F;
   /** プロジェクトのルートからの相対パス。 */
   path: string;
 }
+
+export type CoverageReport = Report<CoverageFormat>;
+
+export type MutationFormat = 'stryker-json' | 'pit-xml';
 
 export type ArchitectureFormat = 'depcruise-json' | 'junit-xml';
 
@@ -26,6 +30,9 @@ export interface ProjectConfig {
   name: string;
   root: string;
   coverage: CoverageReport[];
+  mutation: Report<MutationFormat>[];
+  /** 人が指定した重要ロジック。ミューテーションスコアの基準を高くする。 */
+  critical: string[];
   /** SARIF 形式のレポート。プロジェクトのルートからの相対パス。 */
   sarif: string[];
   architecture: ArchitectureSource[];
@@ -41,6 +48,7 @@ export interface Config {
   staticAnalysis?: { maxNew: number; severity: Severity };
   architecture?: { maxNew: number };
   testWeakening?: { maxUnexplained: number };
+  mutationScore?: { min: number; criticalMin: number };
   requirements?: RequirementsConfig;
   exclude: string[];
 }
@@ -56,6 +64,7 @@ export interface RequirementsConfig {
 
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const FORMATS: CoverageFormat[] = ['jacoco-xml', 'vitest-json'];
+const MUTATION_FORMATS: MutationFormat[] = ['stryker-json', 'pit-xml'];
 const ARCHITECTURE_FORMATS: ArchitectureFormat[] = ['depcruise-json', 'junit-xml'];
 
 /** 書き間違いが黙って無視されると判定が緩むため、知らないキーはすべてエラーにする。 */
@@ -74,7 +83,7 @@ export function parseConfig(text: string): Config {
   );
   if (projects.length === 0) throw new UsageError('projects に1つ以上のプロジェクトを書いてください');
 
-  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis', 'architecture', 'testWeakening', 'requirements']);
+  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis', 'architecture', 'testWeakening', 'requirements', 'mutationScore']);
   const min = percentage(gates.branchCoverage, 'branchCoverage');
   const staticAnalysis = gates.staticAnalysis === undefined ? undefined : parseStaticAnalysis(gates.staticAnalysis);
   const architecture = gates.architecture === undefined ? undefined : { maxNew: limit(gates.architecture, 'architecture', 'maxNew') };
@@ -83,15 +92,22 @@ export function parseConfig(text: string): Config {
   if (staticAnalysis) requireAll(projects, 'sarif', '静的解析のレポート');
   if (architecture) requireAll(projects, 'architecture', 'アーキテクチャ規則のレポート');
   if (testWeakening) requireAll(projects, 'tests', 'テストコードの場所');
+  const mutationScore = gates.mutationScore === undefined ? undefined : parseMutationScore(gates.mutationScore);
+  if (mutationScore) requireAll(projects, 'mutation', 'ミューテーションテストのレポート');
   const requirements = parseRequirements(root.requirements, gates.requirements);
   if (requirements) requireAll(projects, 'tests', 'テストコードの場所');
-  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, requirements, exclude: strings(root.exclude ?? [], 'exclude') };
+  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, mutationScore, requirements, exclude: strings(root.exclude ?? [], 'exclude') };
 }
 
-function percentage(value: unknown, gate: string): number {
-  const min = object(value, `gates.${gate}`, ['min']).min;
+function parseMutationScore(value: unknown): Config['mutationScore'] {
+  const { min, criticalMin } = object(value, 'gates.mutationScore', ['min', 'criticalMin']);
+  return { min: percentage({ min }, 'mutationScore'), criticalMin: percentage({ criticalMin }, 'mutationScore', 'criticalMin') };
+}
+
+function percentage(value: unknown, gate: string, key = 'min'): number {
+  const min = object(value, `gates.${gate}`, [key])[key];
   if (typeof min !== 'number' || !(min >= 0 && min <= 100)) {
-    throw new UsageError(`gates.${gate}.min は 0 から 100 の数値にしてください`);
+    throw new UsageError(`gates.${gate}.${key} は 0 から 100 の数値にしてください`);
   }
   return min;
 }
@@ -111,7 +127,7 @@ function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | 
   };
 }
 
-function requireAll(projects: ProjectConfig[], key: 'sarif' | 'architecture' | 'tests', what: string): void {
+function requireAll(projects: ProjectConfig[], key: 'sarif' | 'mutation' | 'architecture' | 'tests', what: string): void {
   const silent = projects.find((p) => p[key].length === 0);
   if (silent) throw new UsageError(`projects.${silent.name}.${key} に${what}を書いてください`);
 }
@@ -134,14 +150,17 @@ function parseStaticAnalysis(value: unknown): Config['staticAnalysis'] {
 
 function parseProject(name: string, value: unknown): ProjectConfig {
   const at = `projects.${name}`;
-  const p = object(value, at, ['root', 'coverage', 'sarif', 'architecture', 'sourceRoots', 'tests']);
-  const reports = Array.isArray(p.coverage) ? p.coverage : [p.coverage];
-  const architecture = p.architecture === undefined ? [] : Array.isArray(p.architecture) ? p.architecture : [p.architecture];
+  const p = object(value, at, ['root', 'coverage', 'mutation', 'critical', 'sarif', 'architecture', 'sourceRoots', 'tests']);
+  const reports = list(p.coverage);
+  const architecture = p.architecture === undefined ? [] : list(p.architecture);
+  const mutation = p.mutation === undefined ? [] : list(p.mutation);
   if (reports.length === 0) throw new UsageError(`${at}.coverage が空です`);
   return {
     name,
     root: relativePath(p.root, `${at}.root`),
-    coverage: reports.map((r) => parseReport(r, `${at}.coverage`)),
+    coverage: reports.map((r) => parseReport(r, `${at}.coverage`, FORMATS)),
+    mutation: mutation.map((m) => parseReport(m, `${at}.mutation`, MUTATION_FORMATS)),
+    critical: strings(p.critical ?? [], `${at}.critical`),
     sarif: strings(p.sarif ?? [], `${at}.sarif`).map((s) => relativePath(s, `${at}.sarif`)),
     architecture: architecture.map((a) => parseArchitecture(a, `${at}.architecture`)),
     sourceRoots: strings(p.sourceRoots ?? ['src/main/java'], `${at}.sourceRoots`),
@@ -163,13 +182,17 @@ function parseArchitecture(value: unknown, at: string): ArchitectureSource {
   return { format: a.format as ArchitectureFormat, path: file, rules };
 }
 
-function parseReport(value: unknown, at: string): CoverageReport {
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [value];
+}
+
+function parseReport<F extends string>(value: unknown, at: string, formats: F[]): Report<F> {
   const c = object(value, at, ['format', 'path']);
-  if (!FORMATS.includes(c.format as CoverageFormat)) {
-    throw new UsageError(`${at}.format は ${FORMATS.join(' か ')} にしてください`);
+  if (!formats.includes(c.format as F)) {
+    throw new UsageError(`${at}.format は ${formats.join(' か ')} にしてください`);
   }
   return {
-    format: c.format as CoverageFormat,
+    format: c.format as F,
     path: relativePath(c.path, `${at}.path`),
   };
 }

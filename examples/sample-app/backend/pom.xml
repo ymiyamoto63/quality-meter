@@ -62,8 +62,8 @@
         <artifactId>pitest-maven</artifactId>
         <version>1.31.1</version>
         <configuration>
-          <targetClasses><param>com.example.order.OrderPolicy</param></targetClasses>
-          <targetTests><param>com.example.order.OrderPolicyTest</param></targetTests>
+          <!-- targetClasses をここに書くと、変更箇所に絞る -DtargetClasses が効かなくなる -->
+          <excludedTestClasses><param>*ArchitectureTest</param></excludedTestClasses>
           <outputFormats><param>XML</param></outputFormats>
         </configuration>
         <dependencies>

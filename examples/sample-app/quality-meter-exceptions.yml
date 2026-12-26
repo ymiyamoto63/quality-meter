@@ -1,6 +1,6 @@
 # 承認済みの例外。本体の変更とは別に、先に取り込む。expires の日まで有効。
 # 書き方の例:
-#   - gate: testWeakening          # staticAnalysis、architecture、testWeakening、specification、requirements
+#   - gate: testWeakening          # staticAnalysis、architecture、testWeakening、specification、requirements、mutationScore
 #     project: backend               # specification と requirements では「全体」
 #     rule: testRemoved            # rule、file、target は、qm check の JSON の値を写す
 #     file: backend/src/test/java/com/example/order/OrderPolicyTest.java

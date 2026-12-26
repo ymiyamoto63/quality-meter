@@ -6,6 +6,7 @@ import type { Baseline } from './baseline.js';
 import { parseDepcruise } from './collectors/depcruise.js';
 import { parseJacoco } from './collectors/jacoco.js';
 import { parseArchitectureTests } from './collectors/junit.js';
+import { parsePit, parseStryker, type Mutant } from './collectors/mutation.js';
 import { atLeast, parseSarif, type SarifFinding } from './collectors/sarif.js';
 import { parseTestCode, TEST_CODE } from './collectors/testCode.js';
 import { parseVitest } from './collectors/vitest.js';
@@ -15,13 +16,16 @@ import {
   testMatcher, touchedIn, type Context,
 } from './context.js';
 import { judgeBranchCoverage } from './gates/branchCoverage.js';
+import { judgeMutationScore } from './gates/mutationScore.js';
 import { judgeNewIssues, toBaseline, type Issue } from './gates/newIssues.js';
 import { judgeTestWeakening, type Snapshot } from './gates/testWeakening.js';
 import { Git } from './git.js';
 import { measureSpecification, WHOLE } from './requirements.js';
-import { UsageError, type CheckResult, type CoverageByFile, type GateResult } from './types.js';
+import { UsageError, type ChangedLines, type CheckResult, type CoverageByFile, type GateResult } from './types.js';
 
-const SOURCE = { 'jacoco-xml': /\.java$/, 'vitest-json': /(?<!\.d)\.(ts|tsx|js|jsx|mts|mjs|vue)$/ };
+const JAVA = /\.java$/;
+const FRONTEND = /(?<!\.d)\.(ts|tsx|js|jsx|mts|mjs|vue)$/;
+const SOURCE = { 'jacoco-xml': JAVA, 'pit-xml': JAVA, 'vitest-json': FRONTEND, 'stryker-json': FRONTEND };
 /** 測定から外すコメントと注釈。JaCoCo は、名前に Generated を含む注釈が付いたコードを除外する。 */
 const EXCLUSION = /\b(v8|c8|istanbul)\s+ignore\b|\bStryker\s+disable\b|@[\w.]*Generated\b|@[\w.]*SuppressFBWarnings\b/;
 const ANY_SOURCE = /\.(java|ts|tsx|js|jsx|mts|mjs|vue)$/;
@@ -34,6 +38,9 @@ export function check(cwd: string, baseRef: string, today = localDate()): CheckR
 
   const gates = config.projects.flatMap((p) => [
     guard('branchCoverage', p.name, config.branchCoverageMin, () => measureCoverage(context, p)),
+    ...(config.mutationScore
+      ? [guard('mutationScore', p.name, config.mutationScore.min, () => measureMutationScore(context, p))]
+      : []),
     ...(config.staticAnalysis
       ? [guard('staticAnalysis', p.name, config.staticAnalysis.maxNew, () => measureStaticAnalysis(context, p))]
       : []),
@@ -71,16 +78,9 @@ export function collectBaseline(cwd: string): Baseline {
   }
 }
 
-function measureCoverage({ root, config, changes, excluded }: Context, project: ProjectConfig): GateResult | string {
-  const isTest = testMatcher(project);
-  const patterns = project.coverage.map((c) => SOURCE[c.format]);
-  const sources = new Map(
-    [...changes.lines].filter(
-      ([file, lines]) =>
-        lines.size > 0 && !excluded(file) && isInside(file, project.root) &&
-        patterns.some((p) => p.test(file)) && !isTest(file),
-    ),
-  );
+function measureCoverage(context: Context, project: ProjectConfig): GateResult | string {
+  const { root, config } = context;
+  const sources = changedSources(context, project, project.coverage.map((c) => SOURCE[c.format]));
   if (sources.size === 0) return '対象のソースに変更がありません';
 
   const newest = newestChange(root, sources.keys());
@@ -100,6 +100,68 @@ function measureCoverage({ root, config, changes, excluded }: Context, project: 
     );
   }
   return judgeBranchCoverage(project.name, config.branchCoverageMin, sources, coverage);
+}
+
+/** 変更行のあるソース。テストは含めない。 */
+function changedSources({ changes, excluded }: Context, project: ProjectConfig, patterns: RegExp[]): ChangedLines {
+  const isTest = testMatcher(project);
+  return new Map(
+    [...changes.lines].filter(
+      ([file, lines]) =>
+        lines.size > 0 && !excluded(file) && isInside(file, project.root) &&
+        patterns.some((p) => p.test(file)) && !isTest(file),
+    ),
+  );
+}
+
+function measureMutationScore(context: Context, project: ProjectConfig): GateResult | string {
+  const { root, config } = context;
+  const sources = changedSources(context, project, project.mutation.map((m) => SOURCE[m.format]));
+  if (sources.size === 0) return '対象のソースに変更がありません';
+
+  // テストだけを直してもスコアは変わるため、テストも含めた変更より新しいレポートを求める
+  const newest = newestChange(root, touchedIn(context, project));
+  const mutants = new Map<string, Mutant[]>();
+  const inScope = new Set<string>();
+  for (const { format, path: report } of project.mutation) {
+    const parsed = readReport(root, project, report, newest, format === 'pit-xml' ? parsePit : parseStryker);
+    const resolve = (file: string) =>
+      format === 'pit-xml' ? resolveInProject(root, project, file) : path.posix.normalize(path.posix.join(project.root, file));
+    for (const [file, found] of parsed.mutants) mutants.set(resolve(file), [...(mutants.get(resolve(file)) ?? []), ...found]);
+    for (const file of sources.keys()) {
+      const relative = path.posix.relative(path.posix.normalize(project.root), file);
+      if (parsed.inScope?.(relative, (pattern, f) => matcher([pattern])(f))) inScope.add(file);
+    }
+  }
+  const missing = [...sources.keys()].filter(
+    (f) => !mutants.has(f) && !inScope.has(f) && (!f.endsWith('.java') || mustBeMutated(readFileSync(path.join(root, f), 'utf8'))),
+  );
+  if (missing.length > 0) {
+    throw new NotMeasured(
+      '変更したファイルがミューテーションテストの対象に入っていません(PIT では targetClasses、StrykerJS では mutate の設定を確認してください)',
+      missing.map((file) => ({ file, message: 'ミューテーションテストの対象に入っていません' })),
+    );
+  }
+  const isCritical = matcher(project.critical.map((c) => path.posix.join(project.root, c)));
+  const textOf = (file: string, line: number) => squash(readFileSync(path.join(root, file), 'utf8').split('\n')[line - 1] ?? '');
+  return judgeMutationScore(project.name, config.mutationScore!, sources, mutants, isCritical, textOf, context.exempt);
+}
+
+/** PIT のレポートには、変異の候補がないクラスが現れない。候補があるはずのファイルだけを、測定漏れとして扱う。 */
+function mustBeMutated(text: string): boolean {
+  return mustBeReported('.java', text) || /\breturn\b(?!\s*(null|this)?\s*;)/.test(withoutComments(text));
+}
+
+/** 変更したソースだけにミューテーションテストを絞るための、各ツールに渡す指定。 */
+export function mutationTargets(cwd: string, baseRef: string, name: string): string {
+  const { context } = prepare(cwd, baseRef, localDate());
+  const project = context.config.projects.find((p) => p.name === name);
+  if (!project) throw new UsageError(`projects に ${name} がありません`);
+  const formats = project.mutation.map((m) => m.format);
+  return [...changedSources(context, project, formats.map((f) => SOURCE[f])).keys()]
+    // 入れ子のクラスも含めるため、末尾に * を付ける
+    .map((f) => { const cls = classNameOf(project, f); return cls ? `${cls}*` : path.posix.relative(path.posix.normalize(project.root), f); })
+    .join(',');
 }
 
 function parseCoverage(root: string, project: ProjectConfig, report: CoverageReport, text: string): CoverageByFile {
@@ -274,9 +336,13 @@ function resolveInProject(root: string, project: ProjectConfig, file: string): s
  */
 function mustBeReported(file: string, text: string): boolean {
   if (!file.endsWith('.java')) return true;
-  const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+  const code = withoutComments(text);
   // 最後の選択肢は三項演算子。ワイルドカード(List<?>)は除く
   return /\b(if|for|while|switch|catch)\s*\(|&&|\|\||\?(?!\s*(?:>|,|extends\b|super\b))/.test(code);
+}
+
+function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
 }
 
 function warnUnowned({ config, changes, excluded }: Context, warnings: string[]): void {
