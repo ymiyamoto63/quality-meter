@@ -136,11 +136,11 @@ feature: ORDER
 ```yaml
 - uses: ymiyamoto63/quality-meter@<コミットの SHA>
   with:
-    base: ${{ github.event.pull_request.base.sha }}
+    base: HEAD^1 # pull request の merge commit の親。先に進んだ main の変更を含めない
     report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
 ```
 
-このリポジトリが非公開の間は、呼べるのは同じ所有者の非公開リポジトリだけです。Settings > Actions > General > Access で利用を許可してください。公開リポジトリからは呼べません。
+`actions/checkout` は `fetch-depth: 0` で実行します。Node.js は 22 以上が必要です。
 
 ## 既知の制約
 
