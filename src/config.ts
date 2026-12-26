@@ -69,6 +69,8 @@ export interface TrendsConfig {
     step: string;
     /** 障害への対応として予定外に出した変更に付ける、pull request のラベル。 */
     reworkLabel: string;
+    /** ラベルを付け始めた日(YYYY-MM-DD)。これより前のデプロイは、手戻りかどうかを不明とする。 */
+    reworkSince?: string;
     /** qm deployments が書き、qm record が読むファイル。 */
     path: string;
   };
@@ -140,13 +142,19 @@ function parseTrends(value: unknown): TrendsConfig | undefined {
 
 function parseDeployments(value: unknown): TrendsConfig['deployments'] {
   const at = 'trends.deployments';
-  const d = object(value, at, ['workflow', 'step', 'reworkLabel', 'path']);
+  const d = object(value, at, ['workflow', 'step', 'reworkLabel', 'reworkSince', 'path']);
   const text = (key: string) => {
     const found = d[key];
     if (typeof found !== 'string' || found.trim() === '') throw new UsageError(`${at}.${key} を文字列で書いてください`);
     return found;
   };
-  return { workflow: text('workflow'), step: text('step'), reworkLabel: text('reworkLabel'), path: relativePath(d.path, `${at}.path`) };
+  if (d.reworkSince !== undefined && (typeof d.reworkSince !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d.reworkSince) || Number.isNaN(Date.parse(d.reworkSince)))) {
+    throw new UsageError(`${at}.reworkSince は YYYY-MM-DD の日付にしてください`);
+  }
+  return {
+    ...(d.reworkSince !== undefined && { reworkSince: d.reworkSince }),
+    workflow: text('workflow'), step: text('step'), reworkLabel: text('reworkLabel'), path: relativePath(d.path, `${at}.path`),
+  };
 }
 
 function parseMutationScore(value: unknown): Config['mutationScore'] {

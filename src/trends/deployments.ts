@@ -35,7 +35,8 @@ export function collectDeployments(
   return reached.map((run, i) => {
     const previous = reached[i - 1];
     const commits = previous && git.commitsBetween(previous.head_sha, run.head_sha);
-    const rework = urgent && commits?.some((c) => urgent.has(c.sha) || /^Revert\b/.test(c.subject));
+    const tracked = !config.reworkSince || Date.parse(run.created_at) >= Date.parse(config.reworkSince);
+    const rework = !tracked || !urgent ? undefined : commits?.some((c) => urgent.has(c.sha) || /^Revert\b/.test(c.subject));
     return { at: run.created_at, commit: run.head_sha, failed: run.conclusion !== 'success', ...(rework !== undefined && { rework }) };
   });
 }

@@ -85,6 +85,9 @@ describe('デプロイ', () => {
   test('切り替えまで進んだ実行だけを数え、ラベルと取り消しから障害対応を見分ける', () =>
     expect(collectDeployments(git, config, new Date(0), api(['hotfix'])).map((d) => [d.commit, d.failed, d.rework]))
       .toEqual([['a', false, undefined], ['b', true, false], ['c', false, true], ['d', false, true]]));
+  test('ラベルを付け始める前のデプロイは、不明とする', () =>
+    expect(collectDeployments(git, { ...config, reworkSince: '2026-12-08' }, new Date(0), api(['hotfix'])).map((d) => d.rework))
+      .toEqual([undefined, undefined, true, true]));
   test('ラベルがなければ、障害対応は 0 件ではなく不明とする', () =>
     expect(collectDeployments(git, config, new Date(0), api([])).every((d) => d.rework === undefined)).toBe(true));
 });
