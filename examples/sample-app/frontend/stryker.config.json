@@ -1,0 +1,6 @@
+{
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "mutate": ["src/**/*.{ts,vue}", "!src/**/*.spec.ts"],
+  "reporters": ["json", "clear-text"]
+}

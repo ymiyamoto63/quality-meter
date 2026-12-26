@@ -1,0 +1,46 @@
+/** 1つの分岐の行き先。JaCoCo は行ごとの件数しか出さないため、件数ぶんの Branch に展開する。 */
+export interface Branch {
+  /** 分岐元(条件式)の行と、行き先の行。どちらかが変更行なら判定の対象にする。 */
+  lines: number[];
+  covered: boolean;
+}
+
+/** キーはリポジトリのルートからの相対パス。 */
+export type CoverageByFile = Map<string, Branch[]>;
+
+/** 変更後のファイルにある変更行。キーはリポジトリのルートからの相対パス。 */
+export type ChangedLines = Map<string, Set<number>>;
+
+export type GateStatus = 'pass' | 'fail' | 'not_applicable' | 'not_measured';
+
+export interface Finding {
+  file: string;
+  line?: number;
+  message: string;
+}
+
+export interface GateResult {
+  id: 'branchCoverage';
+  project: string;
+  status: GateStatus;
+  /** 表示用に小数第1位で切り捨てた百分率。 */
+  value?: number;
+  threshold: number;
+  covered?: number;
+  total?: number;
+  reason: string;
+  findings: Finding[];
+}
+
+export interface CheckResult {
+  verdict: 'pass' | 'fail';
+  base: string;
+  head: string;
+  /** 設定を読んだ場所。変更自身が設定を緩めて合格するのを防ぐため、通常は base を使う。 */
+  configSource: 'base' | 'working-tree';
+  warnings: string[];
+  gates: GateResult[];
+}
+
+/** 判定以前の失敗(設定の誤り、Git の失敗など)。終了コード 2 で終わる。 */
+export class UsageError extends Error {}

@@ -1,0 +1,74 @@
+import { describe, expect, test } from 'vitest';
+import { parseJacoco } from '../src/collectors/jacoco.js';
+import { parseVitest } from '../src/collectors/vitest.js';
+import { parseConfig } from '../src/config.js';
+import { judgeBranchCoverage } from '../src/gates/branchCoverage.js';
+import { parseDiff } from '../src/git.js';
+
+describe('parseDiff', () => {
+  test('追加行だけを変更後の行番号で返す', () => {
+    const changed = parseDiff(
+      ['+++ b/a.ts', '@@ -3 +3,2 @@ f', '-old', '+new1', '+new2', '@@ -10,2 +11,0 @@', '-x', '-y', ''].join('\n'),
+    );
+    expect(changed).toEqual(new Map([['a.ts', new Set([3, 4])]]));
+  });
+
+  test('本文がヘッダに似ていても取り違えない', () => {
+    const changed = parseDiff(
+      ['+++ b/a.md', '@@ -1 +1 @@', '--- a/x', '+++ b/evil', '\\ No newline at end of file', '+++ b/b.md', '@@ -0,0 +1 @@', '+z'].join('\n'),
+    );
+    expect([...changed.keys()]).toEqual(['a.md', 'b.md']);
+  });
+
+  test('削除したファイルは含めない', () => {
+    expect(parseDiff(['+++ /dev/null', '@@ -1,2 +0,0 @@', '-a', '-b'].join('\n')).size).toBe(0);
+  });
+});
+
+test('JaCoCo: 行ごとの分岐数を読み、複数モジュールの group もたどる', () => {
+  const xml = `<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="r"><group name="m">
+    <package name="app/order"><sourcefile name="A.java"><line nr="7" mi="0" ci="1" mb="1" cb="3"/></sourcefile></package></group></report>`;
+  const branches = parseJacoco(xml, (p) => `src/${p}`).get('src/app/order/A.java')!;
+  expect(branches.map((b) => b.covered)).toEqual([true, true, true, false]);
+  expect(branches[0]!.lines).toEqual([7]);
+});
+
+test.each(['', '<report>', '<html></html>'])('JaCoCo: レポートでなければ失敗する: %s', (xml) => {
+  expect(() => parseJacoco(xml, (p) => p)).toThrow();
+});
+
+test('Vitest: else のない if は、分岐元の行だけに対応付ける', () => {
+  const file = {
+    path: '/r/a.ts',
+    branchMap: { 0: { loc: { start: { line: 2 } }, locations: [{ start: { line: 2 } }, {}] } },
+    b: { 0: [1, 0] },
+  };
+  expect(parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')).toEqual([
+    { lines: [2, 2], covered: true },
+    { lines: [2], covered: false },
+  ]);
+});
+
+describe('judgeBranchCoverage', () => {
+  const branches = (covered: number, missed: number) =>
+    Array.from({ length: covered + missed }, (_, i) => ({ lines: [1], covered: i < covered }));
+  const judge = (covered: number, missed: number) =>
+    judgeBranchCoverage('p', 80, new Map([['a', new Set([1])]]), new Map([['a', branches(covered, missed)]]));
+
+  test('基準ちょうどは合格', () => expect(judge(4, 1)).toMatchObject({ status: 'pass', value: 80 }));
+  test('基準をわずかに下回る値を 80% と表示しない', () =>
+    expect(judge(1599, 401)).toMatchObject({ status: 'fail', value: 79.9 }));
+  test('変更していない行の未実行は数えない', () =>
+    expect(
+      judgeBranchCoverage('p', 80, new Map([['a', new Set([2])]]), new Map([['a', branches(0, 4)]])).status,
+    ).toBe('not_applicable'));
+});
+
+describe('parseConfig', () => {
+  const yaml = (extra = '', min = '80') =>
+    `version: 1\nprojects:\n  p:\n    root: .\n    coverage: { format: jacoco-xml, path: j.xml }\n${extra}gates:\n  branchCoverage: { min: ${min} }\n`;
+  test('正しい設定を読む', () => expect(parseConfig(yaml()).branchCoverageMin).toBe(80));
+  test('知らない項目を拒む', () => expect(() => parseConfig(yaml('    test: [a]\n'))).toThrow('知らない項目'));
+  test.each(['-1', '101', '.nan', '"80"'])('範囲外の基準を拒む: %s', (min) =>
+    expect(() => parseConfig(yaml('', min))).toThrow('0 から 100'));
+});

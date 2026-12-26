@@ -1,0 +1,15 @@
+# リポジトリのルートに置く設定の例。root はリポジトリのルートからの相対パス。
+version: 1
+projects:
+  frontend:
+    root: frontend
+    coverage: { format: vitest-json, path: coverage/coverage-final.json }
+    tests: ["src/**/*.spec.ts"]
+  backend:
+    root: backend
+    coverage: { format: jacoco-xml, path: target/site/jacoco/jacoco.xml }
+    tests: ["src/test/java/**"]
+gates:
+  branchCoverage: { min: 80 }
+# 設定ファイルと自動生成コードは、分岐を測る意味がないため外す
+exclude: ["**/*.config.ts", "**/generated/**"]
