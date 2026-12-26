@@ -1,0 +1,11 @@
+# 承認済みの例外。本体の変更とは別に、先に取り込む。expires の日まで有効。
+# 書き方の例:
+#   - gate: testWeakening          # staticAnalysis、architecture、testWeakening
+#     project: backend
+#     rule: testRemoved            # rule、file、target は、qm check の JSON の値を写す
+#     file: backend/src/test/java/com/example/order/OrderPolicyTest.java
+#     target: OrderPolicyTest > 在庫の範囲内だけ注文できる
+#     reason: 在庫の確認を別サービスへ移したため
+#     expires: 2027-01-31
+version: 1
+exceptions: []

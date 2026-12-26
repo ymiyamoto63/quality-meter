@@ -1,6 +1,11 @@
-import type { CheckResult, GateResult, GateStatus } from './types.js';
+import type { CheckResult, Finding, GateResult, GateStatus } from './types.js';
 
-const NAME: Record<GateResult['id'], string> = { branchCoverage: 'ブランチカバレッジ', staticAnalysis: '静的解析' };
+const NAME: Record<GateResult['id'], string> = {
+  branchCoverage: 'ブランチカバレッジ',
+  staticAnalysis: '静的解析',
+  architecture: 'アーキテクチャ規則',
+  testWeakening: 'テスト弱体化',
+};
 
 const LABEL: Record<GateStatus, string> = {
   pass: '合格',
@@ -17,10 +22,14 @@ export function toMarkdown(result: CheckResult): string {
     const value = g.value === undefined ? '-' : `${g.value}${g.id === 'branchCoverage' ? '%' : ' 件'}`;
     out.push(`| ${NAME[g.id]} | ${g.project} | ${LABEL[g.status]} | ${value} | ${g.reason} |`);
   }
-  const findings = result.gates.flatMap((g) => g.findings);
-  if (findings.length > 0) {
-    out.push('', '### 該当箇所', '');
-    for (const f of findings) out.push(`- \`${f.file}${f.line ? `:${f.line}` : ''}\` ${f.message}`);
-  }
+  section(out, '該当箇所', result.gates.flatMap((g) => g.findings));
+  section(out, '承認済みの例外', result.gates.flatMap((g) => g.exempted ?? []));
+  section(out, '確認してほしい変更(合否には数えません)', result.gates.flatMap((g) => g.notices ?? []));
   return `${out.join('\n')}\n`;
+}
+
+function section(out: string[], title: string, findings: Finding[]): void {
+  if (findings.length === 0) return;
+  out.push('', `### ${title}`, '');
+  for (const f of findings) out.push(`- \`${f.file}${f.line ? `:${f.line}` : ''}\` ${f.message}`);
 }

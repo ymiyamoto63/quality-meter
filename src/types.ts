@@ -25,19 +25,26 @@ export interface Finding {
   file: string;
   line?: number;
   message: string;
+  /** 例外ファイルで対象を指すときに使う、規則と対象の名前。 */
+  rule?: string;
+  target?: string;
 }
 
 export interface GateResult {
-  id: 'branchCoverage' | 'staticAnalysis';
+  id: 'branchCoverage' | 'staticAnalysis' | 'architecture' | 'testWeakening';
   project: string;
   status: GateStatus;
-  /** branchCoverage は小数第1位で切り捨てた百分率、staticAnalysis は新規の件数。 */
+  /** branchCoverage は小数第1位で切り捨てた百分率、ほかは例外を除いた件数。 */
   value?: number;
   threshold: number;
   covered?: number;
   total?: number;
   reason: string;
   findings: Finding[];
+  /** 承認済みの例外に当たるため、合否に数えなかったもの。 */
+  exempted?: Finding[];
+  /** 合否に数えないが、人に見てほしい変更。 */
+  notices?: Finding[];
 }
 
 export interface CheckResult {

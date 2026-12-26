@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.order.ModuleTest" time="2.343" tests="1" errors="1" skipped="0" failures="0" flakes="0">
+  <testcase name="verify" classname="com.example.order.ModuleTest" time="2.302">
+    <error message="- Cycle detected: Slice a -&gt; &#10;                Slice b -&gt; &#10;                Slice a&#10;  1. Dependencies of Slice a&#10;    - Method &lt;com.example.order.a.internal.Hidden.x()&gt; calls method &lt;com.example.order.b.Use.y()&gt; in (Hidden.java:1)&#10;  2. Dependencies of Slice b&#10;    - Method &lt;com.example.order.b.Use.y()&gt; calls method &lt;com.example.order.a.internal.Hidden.x()&gt; in (Use.java:1)&#10;- Module &apos;b&apos; depends on non-exposed type com.example.order.a.internal.Hidden within module &apos;a&apos;!&#10;Method &lt;com.example.order.b.Use.y()&gt; calls method &lt;com.example.order.a.internal.Hidden.x()&gt; in (Use.java:1)" type="org.springframework.modulith.core.Violations"><![CDATA[org.springframework.modulith.core.Violations: 
+- Cycle detected: Slice a -> 
+                Slice b -> 
+                Slice a
+  1. Dependencies of Slice a
+    - Method <com.example.order.a.internal.Hidden.x()> calls method <com.example.order.b.Use.y()> in (Hidden.java:1)
+  2. Dependencies of Slice b
+    - Method <com.example.order.b.Use.y()> calls method <com.example.order.a.internal.Hidden.x()> in (Use.java:1)
+- Module 'b' depends on non-exposed type com.example.order.a.internal.Hidden within module 'a'!
+Method <com.example.order.b.Use.y()> calls method <com.example.order.a.internal.Hidden.x()> in (Use.java:1)
+	at org.springframework.modulith.core.Violations.and(Violations.java:141)
+	at org.springframework.modulith.core.ApplicationModules.detectViolations(ApplicationModules.java:497)
+	at org.springframework.modulith.core.ApplicationModules.verify(ApplicationModules.java:451)
+	at org.springframework.modulith.core.ApplicationModules.verify(ApplicationModules.java:435)
+	at com.example.order.ModuleTest.verify(ModuleTest.java:4)
+]]></error>
+  </testcase>
+</testsuite>

@@ -1,0 +1,83 @@
+{
+ "summary": {
+  "violations": [
+   {
+    "type": "dependency",
+    "from": "src/quantity.ts",
+    "to": "src/OrderForm.vue",
+    "unresolvedTo": "./OrderForm.vue",
+    "dependencyTypes": [
+     "local",
+     "import"
+    ],
+    "rule": {
+     "severity": "error",
+     "name": "logic-not-to-vue"
+    }
+   },
+   {
+    "type": "cycle",
+    "from": "src/OrderForm.vue",
+    "to": "src/quantity.ts",
+    "unresolvedTo": "./quantity",
+    "dependencyTypes": [
+     "local",
+     "import"
+    ],
+    "rule": {
+     "severity": "error",
+     "name": "no-circular"
+    },
+    "cycle": [
+     {
+      "name": "src/quantity.ts",
+      "dependencyTypes": [
+       "local",
+       "import"
+      ]
+     },
+     {
+      "name": "src/OrderForm.vue",
+      "dependencyTypes": [
+       "local",
+       "import"
+      ]
+     }
+    ]
+   }
+  ],
+  "error": 2,
+  "warn": 0,
+  "info": 0,
+  "ignore": 0,
+  "advisedExitCode": 2,
+  "totalCruised": 8,
+  "totalDependenciesCruised": 8,
+  "ruleSetUsed": {
+   "forbidden": [
+    {
+     "name": "no-circular",
+     "severity": "error",
+     "from": {},
+     "to": {
+      "circular": true
+     },
+     "scope": "module"
+    },
+    {
+     "name": "logic-not-to-vue",
+     "comment": "業務ロジックは画面の部品に依存しない",
+     "severity": "error",
+     "from": {
+      "path": "^src/.*\\.ts$",
+      "pathNot": "\\.spec\\.ts$"
+     },
+     "to": {
+      "path": "\\.vue$"
+     },
+     "scope": "module"
+    }
+   ]
+  }
+ }
+}

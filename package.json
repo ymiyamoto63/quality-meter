@@ -4,8 +4,12 @@
   "description": "AIコーディング前提の品質測定ツール",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
-  "bin": { "qm": "dist/cli.js" },
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "qm": "dist/cli.js"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
@@ -14,6 +18,9 @@
   "dependencies": {
     "fast-xml-parser": "^5.12.2",
     "picomatch": "^4.0.7",
+    "tree-sitter-java": "^0.23.5",
+    "tree-sitter-typescript": "^0.23.2",
+    "web-tree-sitter": "^0.27.3",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

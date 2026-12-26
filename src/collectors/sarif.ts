@@ -1,5 +1,11 @@
 export type Severity = 'error' | 'warning' | 'note';
 
+const RANK: Record<Severity, number> = { note: 0, warning: 1, error: 2 };
+
+export function atLeast(severity: Severity, min: Severity): boolean {
+  return RANK[severity] >= RANK[min];
+}
+
 export interface SarifFinding {
   tool: string;
   rule: string;

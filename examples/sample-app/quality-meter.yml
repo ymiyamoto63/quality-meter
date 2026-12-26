@@ -5,14 +5,21 @@ projects:
     root: frontend
     coverage: { format: vitest-json, path: coverage/coverage-final.json }
     sarif: [reports/eslint.sarif]
+    architecture: { format: depcruise-json, path: reports/depcruise.json, rules: [no-circular, logic-not-to-vue] }
     tests: ["src/**/*.spec.ts"]
   backend:
     root: backend
     coverage: { format: jacoco-xml, path: target/site/jacoco/jacoco.xml }
     sarif: [target/spotbugsSarif.json]
+    architecture:
+      format: junit-xml
+      path: "target/surefire-reports/TEST-*ArchitectureTest.xml"
+      rules: [ArchitectureTest.業務ルールは画面の入口に依存しない, ModuleArchitectureTest.モジュールの循環と内部への参照がない]
     tests: ["src/test/java/**"]
 gates:
   branchCoverage: { min: 80 }
   staticAnalysis: { maxNew: 0, severity: error }
+  architecture: { maxNew: 0 }
+  testWeakening: { maxUnexplained: 0 }
 # 設定ファイルと自動生成コードは、分岐を測る意味がないため外す
 exclude: ["**/*.config.ts", "**/generated/**"]

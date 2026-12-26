@@ -12,12 +12,23 @@ export interface CoverageReport {
   path: string;
 }
 
+export type ArchitectureFormat = 'depcruise-json' | 'junit-xml';
+
+export interface ArchitectureSource {
+  format: ArchitectureFormat;
+  /** プロジェクトのルートからの相対パス。ファイル名には * を使える。 */
+  path: string;
+  /** レポートに必ず現れるべき規則。規則を消して合格することを防ぐ。 */
+  rules: string[];
+}
+
 export interface ProjectConfig {
   name: string;
   root: string;
   coverage: CoverageReport[];
   /** SARIF 形式のレポート。プロジェクトのルートからの相対パス。 */
   sarif: string[];
+  architecture: ArchitectureSource[];
   /** JaCoCo や SpotBugs のレポートにあるパッケージ内のパスを、ファイルに対応付けるために使う。 */
   sourceRoots: string[];
   tests: string[];
@@ -28,11 +39,14 @@ export interface Config {
   branchCoverageMin: number;
   /** 設定に書かれていなければ判定しない。 */
   staticAnalysis?: { maxNew: number; severity: Severity };
+  architecture?: { maxNew: number };
+  testWeakening?: { maxUnexplained: number };
   exclude: string[];
 }
 
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const FORMATS: CoverageFormat[] = ['jacoco-xml', 'vitest-json'];
+const ARCHITECTURE_FORMATS: ArchitectureFormat[] = ['depcruise-json', 'junit-xml'];
 
 /** 書き間違いが黙って無視されると判定が緩むため、知らないキーはすべてエラーにする。 */
 export function parseConfig(text: string): Config {
@@ -50,15 +64,30 @@ export function parseConfig(text: string): Config {
   );
   if (projects.length === 0) throw new UsageError('projects に1つ以上のプロジェクトを書いてください');
 
-  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis']);
+  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis', 'architecture', 'testWeakening']);
   const min = object(gates.branchCoverage, 'gates.branchCoverage', ['min']).min;
   if (typeof min !== 'number' || !(min >= 0 && min <= 100)) {
     throw new UsageError('gates.branchCoverage.min は 0 から 100 の数値にしてください');
   }
   const staticAnalysis = gates.staticAnalysis === undefined ? undefined : parseStaticAnalysis(gates.staticAnalysis);
-  const silent = staticAnalysis && projects.find((p) => p.sarif.length === 0);
-  if (silent) throw new UsageError(`projects.${silent.name}.sarif に静的解析のレポートを書いてください`);
-  return { projects, branchCoverageMin: min, staticAnalysis, exclude: strings(root.exclude ?? [], 'exclude') };
+  const architecture = gates.architecture === undefined ? undefined : { maxNew: limit(gates.architecture, 'architecture', 'maxNew') };
+  const testWeakening =
+    gates.testWeakening === undefined ? undefined : { maxUnexplained: limit(gates.testWeakening, 'testWeakening', 'maxUnexplained') };
+  if (staticAnalysis) requireAll(projects, 'sarif', '静的解析のレポート');
+  if (architecture) requireAll(projects, 'architecture', 'アーキテクチャ規則のレポート');
+  if (testWeakening) requireAll(projects, 'tests', 'テストコードの場所');
+  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, exclude: strings(root.exclude ?? [], 'exclude') };
+}
+
+function requireAll(projects: ProjectConfig[], key: 'sarif' | 'architecture' | 'tests', what: string): void {
+  const silent = projects.find((p) => p[key].length === 0);
+  if (silent) throw new UsageError(`projects.${silent.name}.${key} に${what}を書いてください`);
+}
+
+function limit(value: unknown, gate: string, key: string): number {
+  const n = object(value, `gates.${gate}`, [key])[key];
+  if (!Number.isInteger(n) || (n as number) < 0) throw new UsageError(`gates.${gate}.${key} は 0 以上の整数にしてください`);
+  return n as number;
 }
 
 function parseStaticAnalysis(value: unknown): Config['staticAnalysis'] {
@@ -73,17 +102,33 @@ function parseStaticAnalysis(value: unknown): Config['staticAnalysis'] {
 
 function parseProject(name: string, value: unknown): ProjectConfig {
   const at = `projects.${name}`;
-  const p = object(value, at, ['root', 'coverage', 'sarif', 'sourceRoots', 'tests']);
+  const p = object(value, at, ['root', 'coverage', 'sarif', 'architecture', 'sourceRoots', 'tests']);
   const reports = Array.isArray(p.coverage) ? p.coverage : [p.coverage];
+  const architecture = p.architecture === undefined ? [] : Array.isArray(p.architecture) ? p.architecture : [p.architecture];
   if (reports.length === 0) throw new UsageError(`${at}.coverage が空です`);
   return {
     name,
     root: relativePath(p.root, `${at}.root`),
     coverage: reports.map((r) => parseReport(r, `${at}.coverage`)),
     sarif: strings(p.sarif ?? [], `${at}.sarif`).map((s) => relativePath(s, `${at}.sarif`)),
+    architecture: architecture.map((a) => parseArchitecture(a, `${at}.architecture`)),
     sourceRoots: strings(p.sourceRoots ?? ['src/main/java'], `${at}.sourceRoots`),
     tests: strings(p.tests ?? [], `${at}.tests`),
   };
+}
+
+function parseArchitecture(value: unknown, at: string): ArchitectureSource {
+  const a = object(value, at, ['format', 'path', 'rules']);
+  if (!ARCHITECTURE_FORMATS.includes(a.format as ArchitectureFormat)) {
+    throw new UsageError(`${at}.format は ${ARCHITECTURE_FORMATS.join(' か ')} にしてください`);
+  }
+  const rules = strings(a.rules, `${at}.rules`);
+  if (rules.length === 0) throw new UsageError(`${at}.rules に必ず検査する規則の名前を書いてください`);
+  const file = relativePath(a.path, `${at}.path`);
+  if (file.split('/').slice(0, -1).some((s) => s.includes('*'))) {
+    throw new UsageError(`${at}.path で * を使えるのはファイル名だけです`);
+  }
+  return { format: a.format as ArchitectureFormat, path: file, rules };
 }
 
 function parseReport(value: unknown, at: string): CoverageReport {
@@ -97,7 +142,7 @@ function parseReport(value: unknown, at: string): CoverageReport {
   };
 }
 
-function object(value: unknown, at: string, allowed?: string[]): Record<string, unknown> {
+export function object(value: unknown, at: string, allowed?: string[]): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new UsageError(`${at} がないか、形が違います`);
   }

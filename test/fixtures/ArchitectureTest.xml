@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd" version="3.0.2" name="com.example.order.ArchitectureTest" time="1.114" tests="1" errors="0" skipped="0" failures="1" flakes="0">
+  <testcase name="業務ルールは画面の入口に依存しない" classname="ArchitectureTest" time="1.111">
+    <failure message="Architecture Violation [Priority: MEDIUM] - Rule &apos;no classes that have simple name ending with &apos;Policy&apos; should depend on classes that have simple name ending with &apos;Controller&apos;&apos; was violated (1 times):&#10;Method &lt;com.example.order.OrderPolicy.canOrder(int, int)&gt; calls constructor &lt;com.example.order.OrderController.&lt;init&gt;(com.example.order.OrderPolicy)&gt; in (OrderPolicy.java:8)" type="java.lang.AssertionError"><![CDATA[java.lang.AssertionError: 
+Architecture Violation [Priority: MEDIUM] - Rule 'no classes that have simple name ending with 'Policy' should depend on classes that have simple name ending with 'Controller'' was violated (1 times):
+Method <com.example.order.OrderPolicy.canOrder(int, int)> calls constructor <com.example.order.OrderController.<init>(com.example.order.OrderPolicy)> in (OrderPolicy.java:8)
+	at com.tngtech.archunit.lang.ArchRule$Assertions.assertNoViolation(ArchRule.java:94)
+	at com.tngtech.archunit.lang.ArchRule$Assertions.check(ArchRule.java:86)
+	at com.tngtech.archunit.lang.ArchRule$Factory$SimpleArchRule.check(ArchRule.java:165)
+	at com.tngtech.archunit.lang.syntax.ObjectsShouldInternal.check(ObjectsShouldInternal.java:81)
+	at com.tngtech.archunit.junit.internal.ArchUnitTestDescriptor$ArchUnitRuleDescriptor.execute(ArchUnitTestDescriptor.java:168)
+	at com.tngtech.archunit.junit.internal.ArchUnitTestDescriptor$ArchUnitRuleDescriptor.execute(ArchUnitTestDescriptor.java:151)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+	at java.base/java.util.ArrayList.forEach(ArrayList.java:1604)
+]]></failure>
+  </testcase>
+</testsuite>
