@@ -61,7 +61,7 @@ const DIRECTION: Record<Direction, { label: string; status: string; icon: string
   worse: { label: '悪化', status: 'not_measured', icon: '<path d="M12 6v7M12 17.4v.1"/>' },
   same: { label: '横ばい', status: 'not_applicable', icon: '<path d="M7 12h10"/>' },
   better: { label: '改善', status: 'pass', icon: '<path d="M6 12.5l4 4 8-9"/>' },
-  unknown: { label: '記録は 1 回だけ', status: 'not_applicable', icon: '<path d="M8 12h.1M12 12h.1M16 12h.1"/>' },
+  unknown: { label: '初回', status: 'not_applicable', icon: '<path d="M8 12h.1M12 12h.1M16 12h.1"/>' },
 };
 
 /** これより多い点は、線だけで見せる。 */
