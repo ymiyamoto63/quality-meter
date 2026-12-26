@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "vitest run --coverage",
+    "test:e2e": "playwright test",
     "lint": "eslint . -f @microsoft/eslint-formatter-sarif -o reports/eslint.sarif",
     "arch": "depcruise src --output-type json --output-to reports/depcruise.json",
     "test:mutation": "stryker run"
@@ -13,6 +14,7 @@
   },
   "devDependencies": {
     "@microsoft/eslint-formatter-sarif": "^3.1.0",
+    "@playwright/test": "^1.63.0",
     "@stryker-mutator/core": "10.2.0",
     "@stryker-mutator/vitest-runner": "10.2.0",
     "@vitejs/plugin-vue": "^6.1.2",

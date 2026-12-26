@@ -6,9 +6,12 @@ import { BASELINE_FILE, entriesOf, formatBaseline } from './baseline.js';
 import { check, collectBaseline } from './check.js';
 import { Git } from './git.js';
 import { toMarkdown } from './report.js';
+import { checkRequirements } from './requirements.js';
 import { UsageError } from './types.js';
 
 const USAGE = `使い方: qm check --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
+        qm requirements --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
+                      全 E2E テストの結果から、要件充足率を判定する
         qm baseline   いまある静的解析の指摘とアーキテクチャ規則の違反を、既存のものとして記録する
 
 終了コード: 0 = 合格、1 = 不合格(測定不能を含む)、2 = 設定や実行の誤り`;
@@ -35,9 +38,10 @@ function main(argv: string[]): number {
     console.log(`既存の指摘と違反 ${count} 件を ${BASELINE_FILE} に記録しました。取り込むには人の承認が必要です`);
     return 0;
   }
-  if (positionals.length !== 1 || positionals[0] !== 'check' || !values.base) throw new UsageError(USAGE);
+  const judge = { check, requirements: checkRequirements }[positionals[0] ?? ''];
+  if (positionals.length !== 1 || !judge || !values.base) throw new UsageError(USAGE);
 
-  const result = check(process.cwd(), values.base);
+  const result = judge(process.cwd(), values.base);
   const markdown = toMarkdown(result);
   if (values.json) writeFileSync(values.json, `${JSON.stringify(result, null, 2)}\n`);
   if (values.markdown) writeFileSync(values.markdown, markdown);

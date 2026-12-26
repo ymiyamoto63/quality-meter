@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { UsageError, type ChangedLines, type Changes } from './types.js';
 
@@ -24,6 +24,15 @@ export class Git {
   fileAt(commit: string, file: string): string | undefined {
     if (this.git('ls-tree', '--name-only', commit, '--', file).trim() === '') return undefined;
     return this.git('show', `${commit}:${file}`);
+  }
+
+  /** commit を省くと、作業ツリーにあるもの(未追跡を含む)を返す。 */
+  files(commit?: string): string[] {
+    const out = commit
+      ? this.git('ls-tree', '-r', '-z', '--name-only', commit)
+      : this.git('ls-files', '--cached', '--others', '--exclude-standard', '-z');
+    const files = [...new Set(out.split('\0'))].filter((f) => f !== '');
+    return commit ? files : files.filter((f) => existsSync(path.join(this.root, f)));
   }
 
   /** コミット前の手元でも同じ判定ができるよう、作業ツリー(未追跡を含む)と比べる。 */

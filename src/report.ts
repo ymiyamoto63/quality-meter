@@ -5,6 +5,8 @@ const NAME: Record<GateResult['id'], string> = {
   staticAnalysis: '静的解析',
   architecture: 'アーキテクチャ規則',
   testWeakening: 'テスト弱体化',
+  specification: '仕様書の整合',
+  requirements: '要件充足率',
 };
 
 const LABEL: Record<GateStatus, string> = {
@@ -19,7 +21,7 @@ export function toMarkdown(result: CheckResult): string {
   for (const w of result.warnings) out.push(`> ⚠️ ${w}`, '');
   out.push('| 指標 | プロジェクト | 判定 | 値 | 理由 |', '| --- | --- | --- | --- | --- |');
   for (const g of result.gates) {
-    const value = g.value === undefined ? '-' : `${g.value}${g.id === 'branchCoverage' ? '%' : ' 件'}`;
+    const value = g.value === undefined ? '-' : `${g.value}${g.id === 'branchCoverage' || g.id === 'requirements' ? '%' : ' 件'}`;
     out.push(`| ${NAME[g.id]} | ${g.project} | ${LABEL[g.status]} | ${value} | ${g.reason} |`);
   }
   section(out, '該当箇所', result.gates.flatMap((g) => g.findings));

@@ -4,7 +4,7 @@ import { UsageError, type Finding, type GateResult } from './types.js';
 
 export const EXCEPTIONS_FILE = 'quality-meter-exceptions.yml';
 
-const GATES = ['staticAnalysis', 'architecture', 'testWeakening'] as const;
+const GATES = ['staticAnalysis', 'architecture', 'testWeakening', 'specification', 'requirements'] as const;
 
 export interface Exception {
   gate: (typeof GATES)[number];
