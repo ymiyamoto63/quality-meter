@@ -4,12 +4,15 @@ projects:
   frontend:
     root: frontend
     coverage: { format: vitest-json, path: coverage/coverage-final.json }
+    sarif: [reports/eslint.sarif]
     tests: ["src/**/*.spec.ts"]
   backend:
     root: backend
     coverage: { format: jacoco-xml, path: target/site/jacoco/jacoco.xml }
+    sarif: [target/spotbugsSarif.json]
     tests: ["src/test/java/**"]
 gates:
   branchCoverage: { min: 80 }
+  staticAnalysis: { maxNew: 0, severity: error }
 # 設定ファイルと自動生成コードは、分岐を測る意味がないため外す
 exclude: ["**/*.config.ts", "**/generated/**"]

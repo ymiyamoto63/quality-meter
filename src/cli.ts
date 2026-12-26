@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { check } from './check.js';
+import { BASELINE_FILE, formatBaseline } from './baseline.js';
+import { check, collectBaseline } from './check.js';
+import { Git } from './git.js';
 import { toMarkdown } from './report.js';
 import { UsageError } from './types.js';
 
 const USAGE = `使い方: qm check --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
+        qm baseline   いまある静的解析の指摘を、既存の指摘として記録する
 
 終了コード: 0 = 合格、1 = 不合格(測定不能を含む)、2 = 設定や実行の誤り`;
 
@@ -22,6 +26,13 @@ function main(argv: string[]): number {
   });
   if (values.help) {
     console.log(USAGE);
+    return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'baseline') {
+    const baseline = collectBaseline(process.cwd());
+    writeFileSync(path.join(new Git(process.cwd()).root, BASELINE_FILE), formatBaseline(baseline));
+    const count = Object.values(baseline).flat().reduce((sum, e) => sum + e.count, 0);
+    console.log(`既存の指摘 ${count} 件を ${BASELINE_FILE} に記録しました。取り込むには人の承認が必要です`);
     return 0;
   }
   if (positionals.length !== 1 || positionals[0] !== 'check' || !values.base) throw new UsageError(USAGE);

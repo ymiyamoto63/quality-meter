@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { UsageError, type ChangedLines } from './types.js';
+import { UsageError, type ChangedLines, type Changes } from './types.js';
 
 export class Git {
   readonly root: string;
@@ -27,18 +27,37 @@ export class Git {
   }
 
   /** コミット前の手元でも同じ判定ができるよう、作業ツリー(未追跡を含む)と比べる。 */
-  changedLines(base: string): ChangedLines {
+  changes(base: string): Changes {
     const diff = this.git(
       '-c', 'core.quotePath=false', 'diff', '--unified=0', '--no-color', '--no-ext-diff', '--no-textconv',
       '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', base, '--',
     );
-    const changed = parseDiff(diff);
+    const lines = parseDiff(diff);
+    const { touched, renamedFrom } = this.changedPaths(base);
     for (const file of this.git('ls-files', '--others', '--exclude-standard', '-z').split('\0')) {
       if (file === '') continue;
       const count = readFileSync(path.join(this.root, file), 'utf8').split('\n').length;
-      changed.set(file, new Set(Array.from({ length: count }, (_, i) => i + 1)));
+      touched.add(file);
+      lines.set(file, new Set(Array.from({ length: count }, (_, i) => i + 1)));
     }
-    return changed;
+    return { lines, touched, renamedFrom };
+  }
+
+  private changedPaths(base: string): Pick<Changes, 'touched' | 'renamedFrom'> {
+    const fields = this.git('diff', '--name-status', '--find-renames', '-z', base, '--').split('\0');
+    const touched = new Set<string>();
+    const renamedFrom = new Map<string, string>();
+    for (let i = 0; i + 1 < fields.length; ) {
+      const status = fields[i++]!;
+      const from = fields[i++]!;
+      touched.add(from);
+      if (status.startsWith('R')) {
+        const to = fields[i++]!;
+        touched.add(to);
+        renamedFrom.set(to, from);
+      }
+    }
+    return { touched, renamedFrom };
   }
 
   private git(...args: string[]): string {

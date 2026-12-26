@@ -72,7 +72,7 @@ test('同じ変更の中で基準を下げても、変更前の基準で判定�
   jacoco(2, 2);
   const result = check(repo, 'main');
   expect(result).toMatchObject({ verdict: 'fail', configSource: 'base' });
-  expect(result.warnings[0]).toContain('変更前の設定');
+  expect(result.warnings[0]).toContain('変更前の版');
 });
 
 test('設定を消しても、変更前の設定で判定する', () => {

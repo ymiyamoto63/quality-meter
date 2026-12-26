@@ -8,8 +8,16 @@ export interface Branch {
 /** キーはリポジトリのルートからの相対パス。 */
 export type CoverageByFile = Map<string, Branch[]>;
 
-/** 変更後のファイルにある変更行。キーはリポジトリのルートからの相対パス。 */
+/** 変更後のファイルにある変更行。キーはリポジトリのルートからの相対パス。行の削除だけなら空の集合になる。 */
 export type ChangedLines = Map<string, Set<number>>;
+
+export interface Changes {
+  lines: ChangedLines;
+  /** 削除したファイルと改名前のパスも含む、変更に関わるすべてのパス。 */
+  touched: Set<string>;
+  /** 改名後のパスから改名前のパスへの対応。 */
+  renamedFrom: Map<string, string>;
+}
 
 export type GateStatus = 'pass' | 'fail' | 'not_applicable' | 'not_measured';
 
@@ -20,10 +28,10 @@ export interface Finding {
 }
 
 export interface GateResult {
-  id: 'branchCoverage';
+  id: 'branchCoverage' | 'staticAnalysis';
   project: string;
   status: GateStatus;
-  /** 表示用に小数第1位で切り捨てた百分率。 */
+  /** branchCoverage は小数第1位で切り捨てた百分率、staticAnalysis は新規の件数。 */
   value?: number;
   threshold: number;
   covered?: number;

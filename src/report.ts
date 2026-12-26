@@ -1,4 +1,6 @@
-import type { CheckResult, GateStatus } from './types.js';
+import type { CheckResult, GateResult, GateStatus } from './types.js';
+
+const NAME: Record<GateResult['id'], string> = { branchCoverage: 'ブランチカバレッジ', staticAnalysis: '静的解析' };
 
 const LABEL: Record<GateStatus, string> = {
   pass: '合格',
@@ -12,8 +14,8 @@ export function toMarkdown(result: CheckResult): string {
   for (const w of result.warnings) out.push(`> ⚠️ ${w}`, '');
   out.push('| 指標 | プロジェクト | 判定 | 値 | 理由 |', '| --- | --- | --- | --- | --- |');
   for (const g of result.gates) {
-    const value = g.value === undefined ? '-' : `${g.value}%`;
-    out.push(`| ブランチカバレッジ | ${g.project} | ${LABEL[g.status]} | ${value} | ${g.reason} |`);
+    const value = g.value === undefined ? '-' : `${g.value}${g.id === 'branchCoverage' ? '%' : ' 件'}`;
+    out.push(`| ${NAME[g.id]} | ${g.project} | ${LABEL[g.status]} | ${value} | ${g.reason} |`);
   }
   const findings = result.gates.flatMap((g) => g.findings);
   if (findings.length > 0) {

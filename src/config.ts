@@ -1,4 +1,5 @@
 import { parse } from 'yaml';
+import type { Severity } from './collectors/sarif.js';
 import { UsageError } from './types.js';
 
 export const CONFIG_FILE = 'quality-meter.yml';
@@ -9,23 +10,28 @@ export interface CoverageReport {
   format: CoverageFormat;
   /** プロジェクトのルートからの相対パス。 */
   path: string;
-  /** jacoco-xml のみ。レポートのパッケージ名をファイルに対応付けるためのソースの置き場所。 */
-  sourceRoots: string[];
 }
 
 export interface ProjectConfig {
   name: string;
   root: string;
   coverage: CoverageReport[];
+  /** SARIF 形式のレポート。プロジェクトのルートからの相対パス。 */
+  sarif: string[];
+  /** JaCoCo や SpotBugs のレポートにあるパッケージ内のパスを、ファイルに対応付けるために使う。 */
+  sourceRoots: string[];
   tests: string[];
 }
 
 export interface Config {
   projects: ProjectConfig[];
   branchCoverageMin: number;
+  /** 設定に書かれていなければ判定しない。 */
+  staticAnalysis?: { maxNew: number; severity: Severity };
   exclude: string[];
 }
 
+const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const FORMATS: CoverageFormat[] = ['jacoco-xml', 'vitest-json'];
 
 /** 書き間違いが黙って無視されると判定が緩むため、知らないキーはすべてエラーにする。 */
@@ -44,36 +50,50 @@ export function parseConfig(text: string): Config {
   );
   if (projects.length === 0) throw new UsageError('projects に1つ以上のプロジェクトを書いてください');
 
-  const gates = object(root.gates, 'gates', ['branchCoverage']);
+  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis']);
   const min = object(gates.branchCoverage, 'gates.branchCoverage', ['min']).min;
   if (typeof min !== 'number' || !(min >= 0 && min <= 100)) {
     throw new UsageError('gates.branchCoverage.min は 0 から 100 の数値にしてください');
   }
-  return { projects, branchCoverageMin: min, exclude: strings(root.exclude ?? [], 'exclude') };
+  const staticAnalysis = gates.staticAnalysis === undefined ? undefined : parseStaticAnalysis(gates.staticAnalysis);
+  const silent = staticAnalysis && projects.find((p) => p.sarif.length === 0);
+  if (silent) throw new UsageError(`projects.${silent.name}.sarif に静的解析のレポートを書いてください`);
+  return { projects, branchCoverageMin: min, staticAnalysis, exclude: strings(root.exclude ?? [], 'exclude') };
+}
+
+function parseStaticAnalysis(value: unknown): Config['staticAnalysis'] {
+  const at = 'gates.staticAnalysis';
+  const { maxNew, severity } = object(value, at, ['maxNew', 'severity']);
+  if (!Number.isInteger(maxNew) || (maxNew as number) < 0) throw new UsageError(`${at}.maxNew は 0 以上の整数にしてください`);
+  if (!SEVERITIES.includes(severity as Severity)) {
+    throw new UsageError(`${at}.severity は ${SEVERITIES.join(' か ')} にしてください`);
+  }
+  return { maxNew: maxNew as number, severity: severity as Severity };
 }
 
 function parseProject(name: string, value: unknown): ProjectConfig {
   const at = `projects.${name}`;
-  const p = object(value, at, ['root', 'coverage', 'tests']);
+  const p = object(value, at, ['root', 'coverage', 'sarif', 'sourceRoots', 'tests']);
   const reports = Array.isArray(p.coverage) ? p.coverage : [p.coverage];
   if (reports.length === 0) throw new UsageError(`${at}.coverage が空です`);
   return {
     name,
     root: relativePath(p.root, `${at}.root`),
     coverage: reports.map((r) => parseReport(r, `${at}.coverage`)),
+    sarif: strings(p.sarif ?? [], `${at}.sarif`).map((s) => relativePath(s, `${at}.sarif`)),
+    sourceRoots: strings(p.sourceRoots ?? ['src/main/java'], `${at}.sourceRoots`),
     tests: strings(p.tests ?? [], `${at}.tests`),
   };
 }
 
 function parseReport(value: unknown, at: string): CoverageReport {
-  const c = object(value, at, ['format', 'path', 'sourceRoots']);
+  const c = object(value, at, ['format', 'path']);
   if (!FORMATS.includes(c.format as CoverageFormat)) {
     throw new UsageError(`${at}.format は ${FORMATS.join(' か ')} にしてください`);
   }
   return {
     format: c.format as CoverageFormat,
     path: relativePath(c.path, `${at}.path`),
-    sourceRoots: strings(c.sourceRoots ?? ['src/main/java'], `${at}.sourceRoots`),
   };
 }
 
