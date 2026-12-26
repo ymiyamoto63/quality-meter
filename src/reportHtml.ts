@@ -1,3 +1,5 @@
+import type { EvidenceFile, RequirementEvidence } from './evidence.js';
+import { EVIDENCE_NAME } from './gates/requirements.js';
 import { NAME, PERCENT } from './report.js';
 import { SCRIPT, STYLE } from './reportAssets.js';
 import type { CheckResult, Finding, GateResult, GateStatus } from './types.js';
@@ -7,6 +9,14 @@ export interface About {
   /** 変更の題名。 */
   title: string;
   createdAt: Date;
+}
+
+interface Options {
+  /** 折りたたみを開いた PDF 用の形にする。 */
+  expanded?: boolean;
+  evidence?: RequirementEvidence[];
+  /** 証跡を表示するための URL。表示できなければ undefined。 */
+  sourceOf?: (file: EvidenceFile) => string | undefined;
 }
 
 interface Plain {
@@ -21,7 +31,7 @@ interface Plain {
 const PLAIN: Record<GateResult['id'], Plain> = {
   requirements: {
     question: '必要な機能は、実際の画面で動いたか',
-    meaning: '仕様書で必須とした要件を、画面を自動で操作するテストで一つずつ確かめた割合です。',
+    meaning: '必須とした要件を、画面を自動で操作するテストで一つずつ確かめた割合です。',
     risk: '必須の機能が、仕様どおりに動かないおそれがあります。',
     next: '確認できていない要件の修正かテストの追加を、開発担当に依頼してください。',
   },
@@ -89,8 +99,8 @@ const MAX_FINDINGS = 20;
 /** 1 件を 1 つの印で表す図を出す上限。多いと数として読めないため。 */
 const MAX_DOTS = 60;
 
-/** 外部のファイルを読まない、1 つで完結する HTML を返す。expanded は、折りたたみを開いた PDF 用の形。 */
-export function toHtml(result: CheckResult, about: About, { expanded = false } = {}): string {
+/** ネットワークを使わずに開ける HTML を返す。証跡を付けなければ、1 つのファイルで完結する。 */
+export function toHtml(result: CheckResult, about: About, { expanded = false, evidence = [], sourceOf = () => undefined }: Options = {}): string {
   const gates = ORDER.flatMap((id) => result.gates.filter((g) => g.id === id));
   const passed = result.verdict === 'pass';
   const problems = gates.filter((g) => g.status === 'fail' || g.status === 'not_measured');
@@ -100,7 +110,7 @@ export function toHtml(result: CheckResult, about: About, { expanded = false } =
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: data:; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>品質判定レポート ${esc(about.app)}</title>
 <style>${STYLE}</style>
 </head>
@@ -127,6 +137,7 @@ ${problems.length > 0 ? `<section><h2>承認の前に必要なこと</h2><ol cla
 <h2>検査ごとの結果</h2>
 ${ORDER.map((id) => card(id, gates.filter((g) => g.id === id))).join('')}
 </section>
+${evidenceSection(evidence, sourceOf)}
 ${attention('人が見て確かめてほしい変更', '合否には数えていません。意図した変更かどうかを、開発担当に確認してください。', gates, (g) => g.notices)}
 ${attention('承認済みの例外', '理由と期限を付けて人が事前に承認したため、不合格に数えていないものです。', gates, (g) => g.exempted)}
 <section class="guide">
@@ -220,6 +231,33 @@ function meter(id: GateResult['id'], m: NonNullable<GateResult['critical']>): st
 ${dots}<p class="count">${count}</p>`;
 }
 
+function evidenceSection(evidence: RequirementEvidence[], sourceOf: NonNullable<Options['sourceOf']>): string {
+  if (evidence.length === 0) return '';
+  const items = evidence.map((e) => {
+    const tests = e.tests.map((t) => {
+      const when = t.startedAt
+        ? `<span class="where">${esc(new Date(t.startedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo', dateStyle: 'medium', timeStyle: 'medium' }))}(日本時間)に実行</span>` : '';
+      return `<div class="shown"><p>${esc(t.title)}${when}</p><div class="media">${t.files.map((f) => media(f, sourceOf(f))).join('')}</div></div>`;
+    });
+    const none = e.tests.every((t) => t.files.length === 0) ? '<p class="meaning">画面ショットも動画もありません。</p>' : '';
+    const label = e.confirmed ? badge('pass', '確認済み') : badge('fail', '未確認');
+    return `<article><div class="claim"><h3>${esc(e.text || e.id)}<span class="area">${esc(e.id)}${e.level === '任意' ? '(任意)' : ''}</span></h3>${label}</div>${tests.join('')}${none}</article>`;
+  });
+  return `<section class="evidence"><h2>要件ごとの証跡</h2><p>自動テストがアプリを実際に操作したときの画面です。合否は自動テストの結果で決めており、画面は人が確かめるための裏付けです。</p>${items.join('')}</section>`;
+}
+
+function media(file: EvidenceFile, source: string | undefined): string {
+  const name = EVIDENCE_NAME[file.kind];
+  // Playwright が自動で残す画像と動画の名前は、読み手の役に立たない
+  const caption = file.name === file.kind ? (file.kind === 'screenshot' ? 'テスト終了時の画面' : '操作の動画') : file.name;
+  if (source === undefined) return `<p class="absent">${esc(`${caption}は、証跡のファイル ${file.path} にあります。`)}</p>`;
+  const image = `<img src="${esc(source)}" alt="${esc(`${name}: ${caption}`)}">`;
+  const body = file.kind === 'screenshot'
+    ? source.startsWith('data:') ? image : `<a href="${esc(source)}">${image}</a>`
+    : `<video src="${esc(source)}" controls preload="metadata" aria-label="${esc(`${name}: ${caption}`)}"></video>`;
+  return `<figure>${body}<figcaption>${esc(caption)}</figcaption></figure>`;
+}
+
 function attention(title: string, lead: string, gates: GateResult[], pick: (g: GateResult) => Finding[] | undefined): string {
   const items = gates.flatMap((g) => (pick(g) ?? []).map((f) => ({ g, f })));
   if (items.length === 0) return '';
@@ -245,7 +283,7 @@ ${lists.join('')}
 
 function scope(gates: GateResult[]): string {
   return gates.some((g) => g.id === 'requirements')
-    ? '仕様書にある必須の要件すべてを対象にしています。'
+    ? '必須として登録した要件すべてを対象にしています。登録していない機能の動きは表しません。'
     : '今回変更した箇所だけを対象にしています。以前からある箇所の品質は表しません。';
 }
 
@@ -267,8 +305,8 @@ function icon(status: GateStatus): string {
   return `<svg viewBox="0 0 24 24" aria-hidden="true">${STATUS[status].icon}</svg>`;
 }
 
-function badge(status: GateStatus): string {
-  return `<span class="badge ${status}"><i>${icon(status)}</i>${STATUS[status].label}</span>`;
+function badge(status: GateStatus, label = STATUS[status].label): string {
+  return `<span class="badge ${status}"><i>${icon(status)}</i>${label}</span>`;
 }
 
 function esc(text: string): string {

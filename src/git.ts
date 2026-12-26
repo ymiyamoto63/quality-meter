@@ -14,6 +14,11 @@ export class Git {
     return this.git('rev-parse', 'HEAD').trim();
   }
 
+  /** コミットしていない変更がない。 */
+  isClean(): boolean {
+    return this.git('status', '--porcelain').trim() === '';
+  }
+
   /** HEAD のコミットの件名。 */
   subject(): string {
     return this.git('log', '-1', '--format=%s').trim();

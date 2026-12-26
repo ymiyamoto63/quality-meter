@@ -24,6 +24,8 @@ projects:
 requirements:
   specs: ["docs/specs/*.md"]
   reports: [frontend/reports/playwright.json]
+  # 必須の基準ごとに、画面ショットと動画の両方を求める
+  evidence: [screenshot, video]
 gates:
   branchCoverage: { min: 80 }
   mutationScore: { min: 70, criticalMin: 90 }

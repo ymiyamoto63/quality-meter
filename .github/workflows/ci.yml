@@ -89,6 +89,14 @@ jobs:
           pdf: true
       - if: steps.report.outputs.report-url == ''
         run: exit 1
+      - uses: ./tool
+        with:
+          command: requirements
+          base: main
+          report-only: true
+          report-name: requirements-report
+          evidence: ${{ runner.temp }}/evidence
+      - run: test -f "$RUNNER_TEMP/evidence/report.html" && test -f "$RUNNER_TEMP/evidence/evidence.json"
       - id: strict
         continue-on-error: true
         uses: ./tool

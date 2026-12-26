@@ -120,7 +120,25 @@ feature: ORDER
 - Playwright のテストには、`{ tag: '@AC-ORDER-001' }` のように番号を付けます。
 - 必須の基準は、番号の付いたテストがすべて合格したときだけ「確認済み」と数えます。失敗、スキップ、再実行での合格、`test.fail()` は数えません。任意の基準は、合否に数えずに知らせます。
 - 仕様書にない番号がテストにあれば不合格にします。
+- 要件をテストのコードに書くアプリでは、`specs` の代わりに `annotation: requirement` のように注釈の種類を書きます。注釈の説明を「番号 文章」として読み、番号ごとに判定します。テストのない要件は見つけられないため、番号とテストの対応は別に確かめてください。
 - 仕様書を変えた変更では、`check` が書式、番号の重複、行の削除、廃止した番号の再利用を調べます。区分や文言の変更は、合否に数えずに知らせます。
+
+### 要件の証跡
+
+要件ごとに、E2E テストの画面ショットと動画を残せます。設定の `requirements` に `evidence: [screenshot, video]` と書くと、合格したテストに証跡がない必須の基準を、確認済みと数えません。
+
+```bash
+# Playwright の screenshot と video を 'on' にして、全 E2E を実行してから
+node <quality-meter の場所>/dist/cli.js requirements --base HEAD --evidence evidence --pdf evidence.pdf
+```
+
+- `evidence/report.html`: 承認者向けのレポート。画面ショットと動画を要件ごとに見られます。
+- `evidence/evidence.json`: 目録。コミット、テストの結果、実行日時、各ファイルの SHA-256 を書きます。
+- `evidence/<番号>/`: 画面ショットと動画。
+
+`--pdf` には画面ショットだけを載せます。テストの途中の画面を残すには、`testInfo.attach('在庫不足の表示', { body: await page.screenshot(), contentType: 'image/png' })` のように添付します。名前が説明として出ます。録画の設定の例は [examples/sample-app/frontend/playwright.config.ts](examples/sample-app/frontend/playwright.config.ts) にあります。
+
+画面には、テストに使ったデータがそのまま写ります。公開の場所に置く証跡では、実在の人の情報や鍵をテストに使わないでください。
 
 ## 例外
 
@@ -154,6 +172,8 @@ feature: ORDER
 ```
 
 承認者向けのレポートも作り、実行結果の成果物に残します。ジョブの要約から開けます。`pdf: true` を付けると PDF も残します。題名には pull request の題名を使います。1 回の実行で複数回呼ぶときは、`report-name` を変えてください。
+
+要件の判定と証跡には、`command: requirements` と `evidence: <出力先>` を付けます。証跡の保管は、呼び出す側の手順で行ってください。
 
 `actions/checkout` は `fetch-depth: 0` で実行します。Node.js は 22 以上が必要です。
 

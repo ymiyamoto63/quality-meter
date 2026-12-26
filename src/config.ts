@@ -1,5 +1,6 @@
 import { parse } from 'yaml';
 import type { Severity } from './collectors/sarif.js';
+import type { EvidenceKind } from './collectors/playwright.js';
 import { UsageError } from './types.js';
 
 export const CONFIG_FILE = 'quality-meter.yml';
@@ -54,14 +55,19 @@ export interface Config {
 }
 
 export interface RequirementsConfig {
-  /** 受け入れ基準を書いた Markdown。リポジトリのルートからの相対パスで、* を使える。 */
+  /** 受け入れ基準を書いた Markdown。リポジトリのルートからの相対パスで、* を使える。annotation を使う場合は空。 */
   specs: string[];
+  /** 要件の番号と文章をテストのコードに書く場合の、Playwright の注釈の種類。 */
+  annotation?: string;
   /** Playwright の JSON レポート。リポジトリのルートからの相対パス。 */
   reports: string[];
   /** 満たすべき必須の受け入れ基準の割合。 */
   min: number;
+  /** 必須の受け入れ基準ごとに求める証跡。 */
+  evidence: EvidenceKind[];
 }
 
+const EVIDENCE: EvidenceKind[] = ['screenshot', 'video'];
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
 const FORMATS: CoverageFormat[] = ['jacoco-xml', 'vitest-json'];
 const MUTATION_FORMATS: MutationFormat[] = ['stryker-json', 'pit-xml'];
@@ -114,16 +120,27 @@ function percentage(value: unknown, gate: string, key = 'min'): number {
 
 function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | undefined {
   if (value === undefined && gate === undefined) return undefined;
-  const { specs, reports } = object(value, 'requirements', ['specs', 'reports']);
+  const { specs, annotation, reports, evidence } = object(value, 'requirements', ['specs', 'annotation', 'reports', 'evidence']);
+  if ((specs === undefined) === (annotation === undefined)) {
+    throw new UsageError('requirements には specs か annotation のどちらか 1 つを書いてください');
+  }
+  if (annotation !== undefined && (typeof annotation !== 'string' || annotation.trim() === '')) {
+    throw new UsageError('requirements.annotation を文字列で書いてください');
+  }
+  const kinds = strings(evidence ?? [], 'requirements.evidence');
+  const unknown = kinds.find((k) => !(EVIDENCE as string[]).includes(k));
+  if (unknown !== undefined) throw new UsageError(`requirements.evidence は ${EVIDENCE.join(' か ')} にしてください: ${unknown}`);
   const paths = (list: unknown, at: string) => {
     const found = strings(list, at).map((s) => relativePath(s, at));
     if (found.length === 0) throw new UsageError(`${at} が空です`);
     return found;
   };
   return {
-    specs: paths(specs, 'requirements.specs'),
+    specs: specs === undefined ? [] : paths(specs, 'requirements.specs'),
+    ...(annotation !== undefined && { annotation }),
     reports: paths(reports, 'requirements.reports'),
     min: percentage(gate, 'requirements'),
+    evidence: kinds as EvidenceKind[],
   };
 }
 

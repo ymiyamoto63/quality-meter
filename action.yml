@@ -4,6 +4,12 @@ inputs:
   base:
     description: 比較元のブランチかコミット
     required: true
+  command:
+    description: check(変更の判定)か requirements(全 E2E の結果による要件の判定)
+    default: check
+  evidence:
+    description: 要件ごとの証跡、目録、レポートを書く空のフォルダー。command が requirements のときだけ使える
+    default: ''
   report-only:
     description: true なら、判定が不合格でもジョブを失敗させない
     default: 'false'
@@ -43,14 +49,17 @@ runs:
         QM_BASE: ${{ inputs.base }}
         QM_REPORT_ONLY: ${{ inputs.report-only }}
         QM_TITLE: ${{ inputs.title }}
+        QM_COMMAND: ${{ inputs.command }}
+        QM_EVIDENCE: ${{ inputs.evidence }}
         QM_PDF: ${{ inputs.pdf }}
         QM_REPORT: ${{ runner.temp }}/${{ inputs.report-name }}
       run: |
         status=0
         args=(--base "$QM_BASE" --markdown "$RUNNER_TEMP/quality-meter.md" --html "$QM_REPORT.html" "--title=$QM_TITLE")
         if [ "$QM_PDF" = true ]; then args+=(--pdf "$QM_REPORT.pdf"); fi
+        if [ -n "$QM_EVIDENCE" ]; then args+=(--evidence "$QM_EVIDENCE"); fi
         rm -f "$RUNNER_TEMP/quality-meter.md" "$QM_REPORT.html" "$QM_REPORT.pdf"
-        node "$QM_CLI" check "${args[@]}" || status=$?
+        node "$QM_CLI" "$QM_COMMAND" "${args[@]}" || status=$?
         if [ -f "$RUNNER_TEMP/quality-meter.md" ]; then cat "$RUNNER_TEMP/quality-meter.md" >> "$GITHUB_STEP_SUMMARY"; fi
         if [ "$status" = 1 ] && [ "$QM_REPORT_ONLY" = true ]; then exit 0; fi
         exit "$status"

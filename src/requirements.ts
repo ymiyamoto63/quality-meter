@@ -1,13 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { parsePlaywright, type E2eTest } from './collectors/playwright.js';
-import { parseSpecification, type Specification } from './collectors/specification.js';
+import { parseSpecification, type Criterion, type Specification } from './collectors/specification.js';
 import { parseTestCode, TEST_CODE } from './collectors/testCode.js';
 import {
   conclude, fromAbsolute, guard, isInside, localDate, matcher, newestChange, NotMeasured, OWN_FILES, prepare, readReport, testMatcher,
   type Context,
 } from './context.js';
-import { judgeRequirements, judgeSpecification, WHOLE } from './gates/requirements.js';
+import { judgeRequirements, judgeSpecification, WHOLE, type Confirmation } from './gates/requirements.js';
 import { UsageError, type CheckResult, type GateResult } from './types.js';
 
 export { WHOLE };
@@ -17,18 +17,31 @@ export { WHOLE };
  * 全 E2E の実行には時間がかかるため、変更ごとの check とは分けて、夜間やリリース前に使う。
  */
 export function checkRequirements(cwd: string, baseRef: string, today = localDate()): CheckResult {
+  return inspectRequirements(cwd, baseRef, today).result;
+}
+
+/** 判定に加えて、証跡をまとめるために、受け入れ基準ごとのテストも返す。 */
+export function inspectRequirements(
+  cwd: string, baseRef: string, today = localDate(),
+): { result: CheckResult; confirmations: Confirmation[] } {
   const { context, configSource } = prepare(cwd, baseRef, today);
   if (!context.config.requirements) throw new UsageError('requirements と gates.requirements が設定されていません');
+  let confirmations: Confirmation[] = [];
   const gates = [
     guard('specification', WHOLE, 0, () => measureSpecification(context)),
-    guard('requirements', WHOLE, context.config.requirements.min, () => measureRequirements(context)),
+    guard('requirements', WHOLE, context.config.requirements.min, () => {
+      const judged = measureRequirements(context);
+      confirmations = judged.confirmations;
+      return judged.gate;
+    }),
   ];
-  return conclude(context, configSource, gates);
+  return { result: conclude(context, configSource, gates), confirmations };
 }
 
 /** 変更前後の仕様書を比べる。レポートは使わない。 */
 export function measureSpecification(context: Context): GateResult | string {
   const { root, git, base, config, changes } = context;
+  if (config.requirements!.annotation) return '要件をテストのコードに書く設定のため、仕様書は判定していません';
   const isSpec = matcher(config.requirements!.specs);
   if (![...changes.touched].some(isSpec)) return '仕様書に変更がありません';
 
@@ -42,11 +55,11 @@ export function measureSpecification(context: Context): GateResult | string {
   }, context.exempt);
 }
 
-function measureRequirements(context: Context): GateResult {
+function measureRequirements(context: Context): ReturnType<typeof judgeRequirements> {
   const { root, git, config } = context;
-  const { reports, min } = config.requirements!;
-  const specs = readSpecifications(context);
-  if (specs.length === 0) throw new NotMeasured(`仕様書がありません: ${config.requirements!.specs.join(', ')}`);
+  const { reports, min, annotation, evidence } = config.requirements!;
+  const written = annotation ? [] : readSpecifications(context);
+  if (!annotation && written.length === 0) throw new NotMeasured(`仕様書がありません: ${config.requirements!.specs.join(', ')}`);
 
   const files = git.files();
   // 全体の判定なので、変更箇所に限らず、すべてのソースより新しいレポートを求める
@@ -54,10 +67,34 @@ function measureRequirements(context: Context): GateResult {
   const newest = newestChange(root, sources);
   const tests = reports.flatMap((report) => {
     const { rootDir, tests: found } = readReport(root, { root: '.' }, report, newest, parsePlaywright);
-    return found.map((t) => ({ ...t, file: locate(root, files, rootDir, t.file) }));
+    return found.map((t) => ({
+      ...t,
+      file: locate(root, files, rootDir, t.file),
+      // 記録だけがあってファイルのないものを、証跡として数えない
+      attachments: t.attachments.filter((a) => a.body || (existsSync(a.path!) && statSync(a.path!).size > 0)),
+    }));
   });
   if (tests.length === 0) throw new NotMeasured('レポートに E2E テストが1つもありません');
-  return judgeRequirements(specs, tests, min, emptyTests(root), context.exempt);
+  if (!annotation) return judgeRequirements(written, tests, min, emptyTests(root), context.exempt, evidence);
+  const { specification, tagged } = fromAnnotations(tests, annotation);
+  if (specification.criteria.length === 0) throw new NotMeasured(`注釈 ${annotation} の付いた E2E テストが1つもありません`);
+  return judgeRequirements([specification], tagged, min, emptyTests(root), context.exempt, evidence);
+}
+
+/** 注釈の「番号 文章」を受け入れ基準として読む。文章は、同じ番号のテストのどれか 1 つにあればよい。 */
+function fromAnnotations(tests: E2eTest[], type: string): { specification: Specification; tagged: E2eTest[] } {
+  const criteria = new Map<string, Criterion>();
+  const tagged = tests.map((t) => {
+    const own = t.annotations.filter((a) => a.type === type).map((a) => /^(\S+)\s*([\s\S]*)$/.exec(a.description.trim())!);
+    for (const [, id, text] of own) {
+      const known = criteria.get(id!);
+      if (!known) criteria.set(id!, { id: id!, level: '必須', text: text!, file: t.file, line: t.line });
+      else if (!known.text) known.text = text!;
+    }
+    // 仕様書の番号と同じ仕組みで照らし合わせる
+    return { ...t, tags: own.map(([, id]) => id!) };
+  });
+  return { specification: { criteria: [...criteria.values()], problems: [] }, tagged };
 }
 
 function readSpecifications({ root, git, config }: Context): Specification[] {
