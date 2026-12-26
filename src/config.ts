@@ -59,6 +59,8 @@ export interface RequirementsConfig {
   specs: string[];
   /** 要件の番号と文章をテストのコードに書く場合の、Playwright の注釈の種類。 */
   annotation?: string;
+  /** 注釈に番号だけを書いた要件の文章。番号から文章への対応を書いた JSON で、annotation とともに使う。 */
+  texts?: string;
   /** Playwright の JSON レポート。リポジトリのルートからの相対パス。 */
   reports: string[];
   /** 満たすべき必須の受け入れ基準の割合。 */
@@ -120,12 +122,15 @@ function percentage(value: unknown, gate: string, key = 'min'): number {
 
 function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | undefined {
   if (value === undefined && gate === undefined) return undefined;
-  const { specs, annotation, reports, evidence } = object(value, 'requirements', ['specs', 'annotation', 'reports', 'evidence']);
+  const { specs, annotation, texts, reports, evidence } = object(value, 'requirements', ['specs', 'annotation', 'texts', 'reports', 'evidence']);
   if ((specs === undefined) === (annotation === undefined)) {
     throw new UsageError('requirements には specs か annotation のどちらか 1 つを書いてください');
   }
   if (annotation !== undefined && (typeof annotation !== 'string' || annotation.trim() === '')) {
     throw new UsageError('requirements.annotation を文字列で書いてください');
+  }
+  if (texts !== undefined && (typeof texts !== 'string' || annotation === undefined)) {
+    throw new UsageError('requirements.texts は、annotation とともに文字列で書いてください');
   }
   const kinds = strings(evidence ?? [], 'requirements.evidence');
   const unknown = kinds.find((k) => !(EVIDENCE as string[]).includes(k));
@@ -138,6 +143,7 @@ function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | 
   return {
     specs: specs === undefined ? [] : paths(specs, 'requirements.specs'),
     ...(annotation !== undefined && { annotation }),
+    ...(texts !== undefined && { texts: relativePath(texts, 'requirements.texts') }),
     reports: paths(reports, 'requirements.reports'),
     min: percentage(gate, 'requirements'),
     evidence: kinds as EvidenceKind[],

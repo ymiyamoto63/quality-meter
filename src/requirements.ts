@@ -57,7 +57,7 @@ export function measureSpecification(context: Context): GateResult | string {
 
 function measureRequirements(context: Context): ReturnType<typeof judgeRequirements> {
   const { root, git, config } = context;
-  const { reports, min, annotation, evidence } = config.requirements!;
+  const { reports, min, annotation, texts, evidence } = config.requirements!;
   const written = annotation ? [] : readSpecifications(context);
   if (!annotation && written.length === 0) throw new NotMeasured(`仕様書がありません: ${config.requirements!.specs.join(', ')}`);
 
@@ -76,13 +76,23 @@ function measureRequirements(context: Context): ReturnType<typeof judgeRequireme
   });
   if (tests.length === 0) throw new NotMeasured('レポートに E2E テストが1つもありません');
   if (!annotation) return judgeRequirements(written, tests, min, emptyTests(root), context.exempt, evidence);
-  const { specification, tagged } = fromAnnotations(tests, annotation);
+  const { specification, tagged } = fromAnnotations(tests, annotation, texts ? readReport(root, { root: '.' }, texts, newest, parseTexts) : {});
   if (specification.criteria.length === 0) throw new NotMeasured(`注釈 ${annotation} の付いた E2E テストが1つもありません`);
   return judgeRequirements([specification], tagged, min, emptyTests(root), context.exempt, evidence);
 }
 
+function parseTexts(json: string): Record<string, string> {
+  const texts = JSON.parse(json) as unknown;
+  if (typeof texts !== 'object' || texts === null || Object.values(texts).some((t) => typeof t !== 'string')) {
+    throw new Error('番号から文章への対応を書いてください');
+  }
+  return texts as Record<string, string>;
+}
+
 /** 注釈の「番号 文章」を受け入れ基準として読む。文章は、同じ番号のテストのどれか 1 つにあればよい。 */
-function fromAnnotations(tests: E2eTest[], type: string): { specification: Specification; tagged: E2eTest[] } {
+function fromAnnotations(
+  tests: E2eTest[], type: string, texts: Record<string, string>,
+): { specification: Specification; tagged: E2eTest[] } {
   const criteria = new Map<string, Criterion>();
   const tagged = tests.map((t) => {
     const own = t.annotations.filter((a) => a.type === type).map((a) => /^(\S+)\s*([\s\S]*)$/.exec(a.description.trim())!);
@@ -94,6 +104,7 @@ function fromAnnotations(tests: E2eTest[], type: string): { specification: Speci
     // 仕様書の番号と同じ仕組みで照らし合わせる
     return { ...t, tags: own.map(([, id]) => id!) };
   });
+  for (const c of criteria.values()) c.text ||= texts[c.id] ?? '';
   return { specification: { criteria: [...criteria.values()], problems: [] }, tagged };
 }
 

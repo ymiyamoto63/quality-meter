@@ -202,6 +202,13 @@ gates:
         ['R1-1-1', '注文できる', true, 2], ['R1-1-2', '取り消せる', false, 1],
       ]);
     });
+    test('番号だけの注釈の文章を、別のファイルで補う', () => {
+      configure('{ annotation: requirement, texts: out/texts.json, reports: [out/pw.json] }');
+      write('out/pw.json', report([{ annotations: [{ type: 'requirement', description: 'R1-1-1' }] }]));
+      expect(rate()).toMatchObject({ status: 'not_measured', reason: expect.stringContaining('texts.json') });
+      write('out/texts.json', '{ "R1-1-1": "注文できる" }');
+      expect(inspect().confirmations[0]!.criterion.text).toBe('注文できる');
+    });
     test('注釈の付いたテストが 1 つもなければ、測定不能', () => {
       configure('{ annotation: requirement, reports: [out/pw.json] }');
       expect(rate()).toMatchObject({ status: 'not_measured', reason: expect.stringContaining('requirement') });
@@ -209,6 +216,7 @@ gates:
     test.each([
       ['{ reports: [out/pw.json] }', 'どちらか 1 つ'],
       ['{ specs: [a.md], annotation: x, reports: [out/pw.json] }', 'どちらか 1 つ'],
+      ['{ specs: [a.md], texts: a.json, reports: [out/pw.json] }', 'annotation とともに'],
       ['{ specs: [a.md], reports: [out/pw.json], evidence: [sound] }', 'sound'],
     ])('設定の誤りを止める: %s', (requirements, message) => {
       configure(requirements);
