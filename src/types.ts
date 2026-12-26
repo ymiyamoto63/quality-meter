@@ -39,6 +39,8 @@ export interface GateResult {
   threshold: number;
   covered?: number;
   total?: number;
+  /** 重要ロジックだけの値。mutationScore で、変更に重要ロジックが含まれるときに入る。 */
+  critical?: { value: number; threshold: number; covered: number; total: number };
   reason: string;
   findings: Finding[];
   /** 承認済みの例外に当たるため、合否に数えなかったもの。 */

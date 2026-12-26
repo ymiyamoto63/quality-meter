@@ -43,6 +43,12 @@ export function judgeMutationScore(
     value: Math.floor(score * 10) / 10,
     covered: all - findings.length,
     total: all,
+    ...(total.critical > 0 && {
+      critical: {
+        value: Math.floor(criticalScore * 10) / 10, threshold: limits.criticalMin,
+        covered: total.critical - criticalMissed, total: total.critical,
+      },
+    }),
     reason:
       `変更行の変異 ${all} 件のうち ${all - findings.length} 件を検出(基準 ${limits.min}% 以上)` +
       (total.critical > 0

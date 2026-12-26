@@ -5,16 +5,25 @@ import { parseArgs } from 'node:util';
 import { BASELINE_FILE, entriesOf, formatBaseline } from './baseline.js';
 import { check, collectBaseline, mutationTargets } from './check.js';
 import { Git } from './git.js';
+import { writePdf } from './pdf.js';
 import { toMarkdown } from './report.js';
+import { toHtml } from './reportHtml.js';
 import { checkRequirements } from './requirements.js';
 import { UsageError } from './types.js';
 
-const USAGE = `使い方: qm check --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
-        qm requirements --base <ブランチかコミット> [--json <出力先>] [--markdown <出力先>]
+const USAGE = `使い方: qm check --base <ブランチかコミット> [出力の指定]
+        qm requirements --base <ブランチかコミット> [出力の指定]
                       全 E2E テストの結果から、要件充足率を判定する
         qm mutation-targets --base <ブランチかコミット> --project <名前>
                       変更したソースを、PIT の targetClasses か StrykerJS の --mutate に渡す形で出す
         qm baseline   いまある静的解析の指摘とアーキテクチャ規則の違反を、既存のものとして記録する
+
+出力の指定(いくつでも組み合わせられる):
+        --json <出力先>      ほかのツールで読むための結果
+        --markdown <出力先>  開発者向けの結果
+        --html <出力先>      承認者向けのレポート
+        --pdf <出力先>       承認者向けのレポートの PDF。Chrome、Chromium、Edge のどれかが必要
+        --title <題名>       承認者向けのレポートに出す変更の題名。省くと最新のコミットの件名
 
 終了コード: 0 = 合格、1 = 不合格(測定不能を含む)、2 = 設定や実行の誤り`;
 
@@ -27,6 +36,9 @@ function main(argv: string[]): number {
       project: { type: 'string' },
       json: { type: 'string' },
       markdown: { type: 'string' },
+      html: { type: 'string' },
+      pdf: { type: 'string' },
+      title: { type: 'string' },
       help: { type: 'boolean' },
     },
   });
@@ -53,6 +65,12 @@ function main(argv: string[]): number {
   if (values.json) writeFileSync(values.json, `${JSON.stringify(result, null, 2)}\n`);
   if (values.markdown) writeFileSync(values.markdown, markdown);
   console.log(markdown);
+  if (values.html || values.pdf) {
+    const git = new Git(process.cwd());
+    const about = { app: git.repositoryName(), title: values.title?.trim() || git.subject(), createdAt: new Date() };
+    if (values.html) writeFileSync(values.html, toHtml(result, about));
+    if (values.pdf) writePdf(toHtml(result, about, { expanded: true }), values.pdf);
+  }
   return result.verdict === 'pass' ? 0 : 1;
 }
 

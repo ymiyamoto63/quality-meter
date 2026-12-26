@@ -81,14 +81,19 @@ jobs:
           git -c user.name=ci -c user.email=ci@example.com commit -qm base
           file=$(git ls-files 'frontend/src/*.ts' | grep -vE 'spec|main' | head -1)
           printf '\nexport const added = (n: number) => (n > 0 ? 1 : 2)\n' >> "$file"
-      - uses: ./tool
+      - id: report
+        uses: ./tool
         with:
           base: main
           report-only: true
+          pdf: true
+      - if: steps.report.outputs.report-url == ''
+        run: exit 1
       - id: strict
         continue-on-error: true
         uses: ./tool
         with:
           base: main
+          report-name: quality-report-strict
       - if: steps.strict.outcome != 'failure'
         run: exit 1
