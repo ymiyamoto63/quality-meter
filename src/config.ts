@@ -41,7 +41,17 @@ export interface Config {
   staticAnalysis?: { maxNew: number; severity: Severity };
   architecture?: { maxNew: number };
   testWeakening?: { maxUnexplained: number };
+  requirements?: RequirementsConfig;
   exclude: string[];
+}
+
+export interface RequirementsConfig {
+  /** 受け入れ基準を書いた Markdown。リポジトリのルートからの相対パスで、* を使える。 */
+  specs: string[];
+  /** Playwright の JSON レポート。リポジトリのルートからの相対パス。 */
+  reports: string[];
+  /** 満たすべき必須の受け入れ基準の割合。 */
+  min: number;
 }
 
 const SEVERITIES: Severity[] = ['error', 'warning', 'note'];
@@ -56,7 +66,7 @@ export function parseConfig(text: string): Config {
   } catch (e) {
     throw new UsageError(`${CONFIG_FILE} を読めません: ${(e as Error).message}`);
   }
-  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'gates', 'exclude']);
+  const root = object(raw, CONFIG_FILE, ['version', 'projects', 'requirements', 'gates', 'exclude']);
   if (root.version !== 1) throw new UsageError(`${CONFIG_FILE}: version は 1 にしてください`);
 
   const projects = Object.entries(object(root.projects, 'projects')).map(([name, value]) =>
@@ -64,11 +74,8 @@ export function parseConfig(text: string): Config {
   );
   if (projects.length === 0) throw new UsageError('projects に1つ以上のプロジェクトを書いてください');
 
-  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis', 'architecture', 'testWeakening']);
-  const min = object(gates.branchCoverage, 'gates.branchCoverage', ['min']).min;
-  if (typeof min !== 'number' || !(min >= 0 && min <= 100)) {
-    throw new UsageError('gates.branchCoverage.min は 0 から 100 の数値にしてください');
-  }
+  const gates = object(root.gates, 'gates', ['branchCoverage', 'staticAnalysis', 'architecture', 'testWeakening', 'requirements']);
+  const min = percentage(gates.branchCoverage, 'branchCoverage');
   const staticAnalysis = gates.staticAnalysis === undefined ? undefined : parseStaticAnalysis(gates.staticAnalysis);
   const architecture = gates.architecture === undefined ? undefined : { maxNew: limit(gates.architecture, 'architecture', 'maxNew') };
   const testWeakening =
@@ -76,7 +83,32 @@ export function parseConfig(text: string): Config {
   if (staticAnalysis) requireAll(projects, 'sarif', '静的解析のレポート');
   if (architecture) requireAll(projects, 'architecture', 'アーキテクチャ規則のレポート');
   if (testWeakening) requireAll(projects, 'tests', 'テストコードの場所');
-  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, exclude: strings(root.exclude ?? [], 'exclude') };
+  const requirements = parseRequirements(root.requirements, gates.requirements);
+  if (requirements) requireAll(projects, 'tests', 'テストコードの場所');
+  return { projects, branchCoverageMin: min, staticAnalysis, architecture, testWeakening, requirements, exclude: strings(root.exclude ?? [], 'exclude') };
+}
+
+function percentage(value: unknown, gate: string): number {
+  const min = object(value, `gates.${gate}`, ['min']).min;
+  if (typeof min !== 'number' || !(min >= 0 && min <= 100)) {
+    throw new UsageError(`gates.${gate}.min は 0 から 100 の数値にしてください`);
+  }
+  return min;
+}
+
+function parseRequirements(value: unknown, gate: unknown): RequirementsConfig | undefined {
+  if (value === undefined && gate === undefined) return undefined;
+  const { specs, reports } = object(value, 'requirements', ['specs', 'reports']);
+  const paths = (list: unknown, at: string) => {
+    const found = strings(list, at).map((s) => relativePath(s, at));
+    if (found.length === 0) throw new UsageError(`${at} が空です`);
+    return found;
+  };
+  return {
+    specs: paths(specs, 'requirements.specs'),
+    reports: paths(reports, 'requirements.reports'),
+    min: percentage(gate, 'requirements'),
+  };
 }
 
 function requireAll(projects: ProjectConfig[], key: 'sarif' | 'architecture' | 'tests', what: string): void {

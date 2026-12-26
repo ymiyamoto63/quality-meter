@@ -1,93 +1,51 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import picomatch from 'picomatch';
-import { BASELINE_FILE, parseBaseline, type Baseline } from './baseline.js';
+import type { Baseline } from './baseline.js';
 import { parseDepcruise } from './collectors/depcruise.js';
 import { parseJacoco } from './collectors/jacoco.js';
 import { parseArchitectureTests } from './collectors/junit.js';
 import { atLeast, parseSarif, type SarifFinding } from './collectors/sarif.js';
 import { parseTestCode, TEST_CODE } from './collectors/testCode.js';
 import { parseVitest } from './collectors/vitest.js';
-import { CONFIG_FILE, parseConfig, type Config, type CoverageReport, type ProjectConfig } from './config.js';
-import { EXCEPTIONS_FILE, exemptWith, isExpired, parseExceptions, type Exempt } from './exceptions.js';
+import { CONFIG_FILE, parseConfig, type CoverageReport, type ProjectConfig } from './config.js';
+import {
+  conclude, fromAbsolute, guard, isInside, localDate, matcher, newestChange, NotMeasured, originalPath, prepare, readReport, squash,
+  testMatcher, touchedIn, type Context,
+} from './context.js';
 import { judgeBranchCoverage } from './gates/branchCoverage.js';
 import { judgeNewIssues, toBaseline, type Issue } from './gates/newIssues.js';
 import { judgeTestWeakening, type Snapshot } from './gates/testWeakening.js';
 import { Git } from './git.js';
-import {
-  UsageError, type Changes, type CheckResult, type CoverageByFile, type Finding, type GateResult,
-} from './types.js';
+import { measureSpecification, WHOLE } from './requirements.js';
+import { UsageError, type CheckResult, type CoverageByFile, type GateResult } from './types.js';
 
 const SOURCE = { 'jacoco-xml': /\.java$/, 'vitest-json': /(?<!\.d)\.(ts|tsx|js|jsx|mts|mjs|vue)$/ };
 /** 測定から外すコメントと注釈。JaCoCo は、名前に Generated を含む注釈が付いたコードを除外する。 */
 const EXCLUSION = /\b(v8|c8|istanbul)\s+ignore\b|\bStryker\s+disable\b|@[\w.]*Generated\b|@[\w.]*SuppressFBWarnings\b/;
-const OWN_FILES = [CONFIG_FILE, BASELINE_FILE, EXCEPTIONS_FILE];
 const ANY_SOURCE = /\.(java|ts|tsx|js|jsx|mts|mjs|vue)$/;
-
-/** レポートを信頼できず、判定できない。 */
-class NotMeasured extends Error {
-  constructor(message: string, readonly findings: Finding[] = []) {
-    super(message);
-  }
-}
-
-interface Context {
-  root: string;
-  git: Git;
-  base: string;
-  config: Config;
-  changes: Changes;
-  baseline: Baseline;
-  exempt: Exempt;
-  warnings: string[];
-  excluded: (file: string) => boolean;
-}
 
 /** @param today 例外の期限と比べる日付(YYYY-MM-DD)。 */
 export function check(cwd: string, baseRef: string, today = localDate()): CheckResult {
-  const git = new Git(cwd);
-  const base = git.mergeBase(baseRef);
-  const warnings: string[] = [];
-
-  const settings = readTrusted(git, base, CONFIG_FILE, warnings);
-  if (settings.text === undefined) throw new UsageError(`${CONFIG_FILE} がありません`);
-  const config = parseConfig(settings.text);
-  // 設定が変更前にあるなら、記録と例外も変更前の版だけを使う。変更自身が新しく置いて合格するのを防ぐ
-  const companion = (name: string) => readTrusted(git, base, name, warnings, settings.source === 'working-tree').text;
-  const known = companion(BASELINE_FILE);
-  const exceptionText = companion(EXCEPTIONS_FILE);
-  const exceptions = exceptionText === undefined ? [] : parseExceptions(exceptionText);
-  const expired = exceptions.filter((e) => isExpired(e, today));
-  for (const e of expired) warnings.push(`期限が切れた例外は使いません: ${e.gate} ${e.rule} ${e.file}(${e.expires} まで)`);
-
-  const context: Context = {
-    root: git.root,
-    git,
-    base,
-    config,
-    changes: git.changes(base),
-    baseline: known === undefined ? {} : parseBaseline(known),
-    exempt: exemptWith(exceptions.filter((e) => !expired.includes(e))),
-    warnings,
-    excluded: matcher(config.exclude),
-  };
+  const { context, configSource } = prepare(cwd, baseRef, today);
+  const { config, warnings } = context;
   warnUnowned(context, warnings);
 
   const gates = config.projects.flatMap((p) => [
-    guard('branchCoverage', p, config.branchCoverageMin, () => measureCoverage(context, p)),
+    guard('branchCoverage', p.name, config.branchCoverageMin, () => measureCoverage(context, p)),
     ...(config.staticAnalysis
-      ? [guard('staticAnalysis', p, config.staticAnalysis.maxNew, () => measureStaticAnalysis(context, p))]
+      ? [guard('staticAnalysis', p.name, config.staticAnalysis.maxNew, () => measureStaticAnalysis(context, p))]
       : []),
     ...(config.architecture
-      ? [guard('architecture', p, config.architecture.maxNew, () => measureArchitecture(context, p))]
+      ? [guard('architecture', p.name, config.architecture.maxNew, () => measureArchitecture(context, p))]
       : []),
     ...(config.testWeakening
-      ? [guard('testWeakening', p, config.testWeakening.maxUnexplained, () => measureTestWeakening(context, p))]
+      ? [guard('testWeakening', p.name, config.testWeakening.maxUnexplained, () => measureTestWeakening(context, p))]
       : []),
   ]);
-  const failed = gates.some((g) => g.status === 'fail' || g.status === 'not_measured');
-  return { verdict: failed ? 'fail' : 'pass', base, head: git.head(), configSource: settings.source, warnings, gates };
+  if (config.requirements) gates.push(guard('specification', WHOLE, 0, () => measureSpecification(context)));
+  return conclude(context, configSource, gates);
 }
 
 /** いまある指摘と違反をすべて既存として記録する内容を返す。 */
@@ -113,42 +71,8 @@ export function collectBaseline(cwd: string): Baseline {
   }
 }
 
-/** 変更自身が判定を緩めるのを防ぐため、変更前にあるファイルは必ず変更前の版を読む。 */
-function readTrusted(
-  git: Git, base: string, name: string, warnings: string[], allowNew = true,
-): { text?: string; source: CheckResult['configSource'] } {
-  const file = path.join(git.root, name);
-  const now = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
-  const before = git.fileAt(base, name);
-  if (before !== undefined) {
-    if (now !== before) warnings.push(`${name} が変更されています。この判定には変更前の版を使いました`);
-    return { text: before, source: 'base' };
-  }
-  if (now !== undefined && !allowNew) {
-    warnings.push(`${name} はこの変更で新しく置かれたため、使いませんでした。先に単独で取り込んでください`);
-    return { source: 'base' };
-  }
-  if (now !== undefined) warnings.push(`変更前に ${name} がないため、作業中の版を使いました`);
-  return { text: now, source: 'working-tree' };
-}
-
-function guard(
-  id: GateResult['id'], project: ProjectConfig, threshold: number, measure: () => GateResult | string,
-): GateResult {
-  const common = { id, project: project.name, threshold };
-  try {
-    const result = measure();
-    return typeof result === 'string'
-      ? { ...common, status: 'not_applicable', reason: result, findings: [] }
-      : result;
-  } catch (e) {
-    if (!(e instanceof NotMeasured)) throw e;
-    return { ...common, status: 'not_measured', reason: e.message, findings: e.findings };
-  }
-}
-
 function measureCoverage({ root, config, changes, excluded }: Context, project: ProjectConfig): GateResult | string {
-  const isTest = matcher(project.tests.map((t) => path.posix.join(project.root, t)));
+  const isTest = testMatcher(project);
   const patterns = project.coverage.map((c) => SOURCE[c.format]);
   const sources = new Map(
     [...changes.lines].filter(
@@ -211,7 +135,7 @@ function measureArchitecture(context: Context, project: ProjectConfig): GateResu
 /** 変更前後のテストコードを比べる。レポートは使わない。 */
 function measureTestWeakening(context: Context, project: ProjectConfig): GateResult | string {
   const { root, git, base, changes } = context;
-  const isTest = matcher(project.tests.map((t) => path.posix.join(project.root, t)));
+  const isTest = testMatcher(project);
   const files = touchedIn(context, project).filter((f) => (isTest(f) ? TEST_CODE : ANY_SOURCE).test(f));
   if (files.length === 0) return 'テストとソースに変更がありません';
 
@@ -242,15 +166,6 @@ function measureTestWeakening(context: Context, project: ProjectConfig): GateRes
     project.name, context.config.testWeakening!.maxUnexplained, before, after,
     (file) => changes.renamedFrom.get(file) ?? file, context.exempt,
   );
-}
-
-/** 行やファイルの削除でも指摘は増えうるため、追加行の有無では絞らない。 */
-function touchedIn({ changes, excluded }: Context, project: ProjectConfig): string[] {
-  return [...changes.touched].filter((f) => isInside(f, project.root) && !excluded(f) && !OWN_FILES.includes(f));
-}
-
-function originalPath({ changes }: Context, file: string): string {
-  return changes.renamedFrom.get(file) ?? file;
 }
 
 /** 違反の文面にあるファイルとクラスの名前を、改名前に直す。 */
@@ -335,27 +250,6 @@ function readIssues(
     .filter((i) => !excluded(i.file));
 }
 
-function readReport<T>(
-  root: string, project: ProjectConfig, report: string, newestSource: number, read: (text: string) => T,
-): T {
-  const relative = path.posix.join(project.root, report);
-  const file = path.join(root, relative);
-  if (!existsSync(file)) throw new NotMeasured(`レポートがありません: ${relative}`);
-  if (statSync(file).mtimeMs < newestSource) {
-    throw new NotMeasured(`レポートがソースの変更より古いため使えません: ${relative}`);
-  }
-  try {
-    return read(readFileSync(file, 'utf8'));
-  } catch (e) {
-    throw new NotMeasured(`レポートを読めません: ${relative}(${(e as Error).message})`);
-  }
-}
-
-function newestChange(root: string, files: Iterable<string>): number {
-  const existing = [...files].map((f) => path.join(root, f)).filter((f) => existsSync(f));
-  return Math.max(0, ...existing.map((f) => statSync(f).mtimeMs));
-}
-
 function resolveUri(root: string, project: ProjectConfig, { uri }: SarifFinding): string {
   if (uri === undefined) return project.root;
   if (uri.startsWith('file:')) return fromAbsolute(root, fileURLToPath(uri));
@@ -371,10 +265,6 @@ function resolveInProject(root: string, project: ProjectConfig, file: string): s
     path.posix.normalize(file),
   ];
   return candidates.find((c) => existsSync(path.join(root, c))) ?? candidates[0]!;
-}
-
-function fromAbsolute(root: string, file: string): string {
-  return path.relative(realpathSync(root), file).split(path.sep).join('/');
 }
 
 /**
@@ -396,20 +286,3 @@ function warnUnowned({ config, changes, excluded }: Context, warnings: string[])
   if (files.length > 0) warnings.push(`どのプロジェクトにも属さないため測定していません: ${files.join(', ')}`);
 }
 
-function matcher(patterns: string[]): (file: string) => boolean {
-  return patterns.length === 0 ? () => false : picomatch(patterns, { dot: true });
-}
-
-function isInside(file: string, root: string): boolean {
-  const normalized = path.posix.normalize(root).replace(/\/$/, '');
-  return normalized === '.' || file.startsWith(`${normalized}/`);
-}
-
-function squash(line: string): string {
-  return line.trim().replace(/\s+/g, ' ');
-}
-
-function localDate(): string {
-  const now = new Date();
-  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-}

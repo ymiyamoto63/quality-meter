@@ -3,12 +3,14 @@
 AI がコーディングする前提で、変更ごとに品質を測り、合否を返すコマンドラインツールです。
 テストや解析の実行は既存ツールに任せ、そのレポートを読んで「変更した箇所」だけを判定します。
 
-次の 4 つを判定します。
+変更ごとに次の 4 つを判定します。
 
 - **変更行のブランチカバレッジ:** JaCoCo と Vitest のレポートを読みます。
 - **静的解析の新規指摘:** SARIF 2.1.0 形式のレポート(ESLint、SpotBugs など)を読みます。
 - **アーキテクチャ規則の新規違反:** dependency-cruiser の JSON と、ArchUnit、Spring Modulith のテスト結果を読みます。
 - **テスト弱体化:** 変更前後のテストコード(Vitest、Playwright、JUnit)を比べます。レポートは使いません。
+
+これとは別に、すべての E2E テストの結果から**要件充足率**を判定します。
 
 ## 使い方
 
@@ -19,6 +21,9 @@ npm ci && npm run build
 
 # 対象アプリのリポジトリで、テストを実行してレポートを出してから
 node <quality-meter の場所>/dist/cli.js check --base origin/main --json result.json
+
+# 全 E2E テストを実行してから。時間がかかるため、夜間やリリース前に使う
+node <quality-meter の場所>/dist/cli.js requirements --base origin/main
 ```
 
 終了コードは、合格が 0、不合格が 1、設定や実行の誤りが 2 です。
@@ -56,11 +61,35 @@ node <quality-meter の場所>/dist/cli.js check --base origin/main --json resul
 
 名前の変更とファイルの移動は、テストの本文の一致度で追います。期待値の変更とモックの追加は、合否に数えずに知らせます。
 
+### 要件充足率
+
+受け入れ基準は、機能ごとの Markdown 仕様書に 1 行ずつ書きます。
+
+```markdown
+---
+feature: ORDER
+---
+# 注文
+
+## 受け入れ基準
+
+- [AC-ORDER-001][必須] 在庫を超える数量は注文できず、エラーが表示される
+- [AC-ORDER-002][任意] 注文履歴をCSVで出力できる
+- [AC-ORDER-003][廃止] 注文内容をFAXで送信できる
+```
+
+- 番号は `AC-機能コード-3桁の連番` です。廃止した番号は再利用しません。行も消さずに「廃止」とします。
+- 求める振る舞いが変わるときは、元の番号を廃止し、新しい番号を付けます。
+- Playwright のテストには、`{ tag: '@AC-ORDER-001' }` のように番号を付けます。
+- 必須の基準は、番号の付いたテストがすべて合格したときだけ「確認済み」と数えます。失敗、スキップ、再実行での合格、`test.fail()` は数えません。任意の基準は、合否に数えずに知らせます。
+- 仕様書にない番号がテストにあれば不合格にします。
+- 仕様書を変えた変更では、`check` が書式、番号の重複、行の削除、廃止した番号の再利用を調べます。区分や文言の変更は、合否に数えずに知らせます。
+
 ## 例外
 
 正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
 
-設定、記録、例外の 3 ファイルは、CODEOWNERS で人の承認を必須にしてください。
+仕様書と、設定、記録、例外の 3 ファイルは、CODEOWNERS で人の承認を必須にしてください。
 
 ## 対象アプリ側の準備
 
@@ -70,6 +99,7 @@ node <quality-meter の場所>/dist/cli.js check --base origin/main --json resul
 - **JaCoCo:** `report` ゴールで XML を出します。複数モジュールでは、`coverage` にレポートを並べます。
 - **dependency-cruiser:** `--output-type json` で出力します。プロジェクトのルートで実行します。
 - **ArchUnit、Spring Modulith:** `mvn -Dmaven.test.failure.ignore=true test` で実行します。違反でビルドが止まると、後のレポートが作られません。テストの失敗そのものは、別の手順で不合格にしてください。このツールはテストの成否を判定しません。
+- **Playwright:** `json` レポーターで出力します。`forbidOnly` も有効にしてください。
 - **CI:** 比較元のコミットが必要なため、履歴を取得します(GitHub Actions では `fetch-depth: 0`)。
 
 ## 既知の制約
