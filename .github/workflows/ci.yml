@@ -97,6 +97,20 @@ jobs:
           report-name: requirements-report
           evidence: ${{ runner.temp }}/evidence
       - run: test -f "$RUNNER_TEMP/evidence/report.html" && test -f "$RUNNER_TEMP/evidence/evidence.json"
+      - run: printf 'trends: {}\n' >> quality-meter.yml
+      - uses: ./tool
+        with:
+          command: trends
+          history: ${{ runner.temp }}/history.jsonl
+          report-name: trends-report
+          pdf: true
+      - run: test "$(wc -l < "$RUNNER_TEMP/history.jsonl")" = 1 && git checkout quality-meter.yml
+      - uses: ./tool
+        with:
+          base: main
+          report-only: true
+          report-name: quality-report-history
+          history: ${{ runner.temp }}/history.jsonl
       - id: strict
         continue-on-error: true
         uses: ./tool

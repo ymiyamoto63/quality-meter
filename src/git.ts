@@ -56,6 +56,16 @@ export class Git {
     return commit ? files : files.filter((f) => existsSync(path.join(this.root, f)));
   }
 
+  /** from(含まない)から to(含む)までのコミット。どちらかが履歴になければ undefined。 */
+  commitsBetween(from: string, to: string): { sha: string; subject: string }[] | undefined {
+    try {
+      const out = this.git('log', '--format=%H%x09%s', '--end-of-options', `${from}..${to}`);
+      return out.split('\n').filter((l) => l !== '').map((l) => ({ sha: l.slice(0, 40), subject: l.slice(41) }));
+    } catch {
+      return undefined;
+    }
+  }
+
   /** コミット前の手元でも同じ判定ができるよう、作業ツリー(未追跡を含む)と比べる。 */
   changes(base: string): Changes {
     const diff = this.git(

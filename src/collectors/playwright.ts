@@ -30,6 +30,7 @@ export interface Attachment {
 interface Test {
   status?: string;
   expectedStatus?: string;
+  projectName?: string;
   annotations?: Annotation[];
   results?: { status?: string; startTime?: string; attachments?: Partial<Attachment>[] }[];
 }
@@ -41,7 +42,14 @@ interface Suite {
   title: string;
   file?: string;
   suites?: Suite[];
-  specs?: { title: string; tags?: string[]; file: string; line: number; tests?: Test[] }[];
+  specs?: Spec[];
+}
+interface Spec {
+  title: string;
+  tags?: string[];
+  file: string;
+  line: number;
+  tests?: Test[];
 }
 interface Report {
   config?: { rootDir?: string };
@@ -50,26 +58,32 @@ interface Report {
 }
 
 export function parsePlaywright(json: string): { rootDir: string; tests: E2eTest[] } {
+  const { rootDir, found: tests } = readPlaywright(json, (title, s) => [{
+    title,
+    tags: (s.tags ?? []).map((t) => t.replace(/^@/, '')),
+    file: s.file,
+    line: s.line,
+    outcome: worst((s.tests ?? []).map(outcomeOf)),
+    annotations: annotationsOf(s.tests?.[0]),
+    startedAt: s.tests?.[0]?.results?.at(-1)?.startTime,
+    attachments: (s.tests ?? []).flatMap((t) => attachmentsOf(t.results?.at(-1)?.attachments)),
+  }]);
+  return { rootDir, tests };
+}
+
+/** @param read describe の名前を含む題名と、テスト 1 件の内容を受け取る。 */
+export function readPlaywright<T>(json: string, read: (title: string, spec: Spec) => T[]): { rootDir: string; found: T[] } {
   const report = JSON.parse(json) as Report;
   if (!Array.isArray(report.suites) || !report.config?.rootDir) throw new Error('Playwright の JSON の形ではありません');
   // 読み込みに失敗したテストファイルは suites に現れない
   if (report.errors && report.errors.length > 0) {
     throw new Error(`テストの実行に失敗しています: ${(report.errors[0]!.message ?? '').split('\n')[0]}`);
   }
-  const collect = (suite: Suite, path: string[]): E2eTest[] => [
-    ...(suite.specs ?? []).map((s) => ({
-      title: [...path, s.title].join(' > '),
-      tags: (s.tags ?? []).map((t) => t.replace(/^@/, '')),
-      file: s.file,
-      line: s.line,
-      outcome: worst((s.tests ?? []).map(outcomeOf)),
-      annotations: annotationsOf(s.tests?.[0]),
-      startedAt: s.tests?.[0]?.results?.at(-1)?.startTime,
-      attachments: (s.tests ?? []).flatMap((t) => attachmentsOf(t.results?.at(-1)?.attachments)),
-    })),
+  const collect = (suite: Suite, path: string[]): T[] => [
+    ...(suite.specs ?? []).flatMap((s) => read([...path, s.title].join(' > '), s)),
     ...(suite.suites ?? []).flatMap((child) => collect(child, [...path, child.title])),
   ];
-  return { rootDir: report.config.rootDir, tests: report.suites.flatMap((s) => collect(s, [])) };
+  return { rootDir: report.config.rootDir, found: report.suites.flatMap((s) => collect(s, [])) };
 }
 
 function annotationsOf(test: Test | undefined): E2eTest['annotations'] {
