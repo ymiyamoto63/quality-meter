@@ -9,7 +9,7 @@ import { parseArchitectureTests } from './collectors/junit.js';
 import { parsePit, parseStryker, type Mutant } from './collectors/mutation.js';
 import { atLeast, parseSarif, type SarifFinding } from './collectors/sarif.js';
 import { parseTestCode, TEST_CODE } from './collectors/testCode.js';
-import { parseVitest } from './collectors/vitest.js';
+import { overlay, parseVitest } from './collectors/vitest.js';
 import { CONFIG_FILE, parseConfig, type CoverageReport, type ProjectConfig } from './config.js';
 import {
   conclude, fromAbsolute, guard, isInside, localDate, matcher, newestChange, NotMeasured, originalPath, prepare, readReport, squash,
@@ -88,7 +88,10 @@ function measureCoverage(context: Context, project: ProjectConfig): GateResult |
   const coverage: CoverageByFile = new Map();
   for (const report of project.coverage) {
     const parsed = readReport(root, project, report.path, newest, (text) => parseCoverage(root, project, report, text));
-    for (const [file, found] of parsed) coverage.set(file, found);
+    for (const [file, found] of parsed) {
+      const known = coverage.get(file);
+      coverage.set(file, known ? overlay(known, found) : found);
+    }
   }
 
   const missing = [...sources.keys()].filter(
@@ -152,6 +155,16 @@ function measureMutationScore(context: Context, project: ProjectConfig): GateRes
 /** PIT のレポートには、変異の候補がないクラスが現れない。候補があるはずのファイルだけを、測定漏れとして扱う。 */
 function mustBeMutated(text: string): boolean {
   return mustBeReported('.java', text) || /\breturn\b(?!\s*(null|this)?\s*;)/.test(withoutComments(text));
+}
+
+/** プロジェクトのルートの絶対パス。 */
+export function projectRoot(cwd: string, name: string): string {
+  const { root } = new Git(cwd);
+  const file = path.join(root, CONFIG_FILE);
+  if (!existsSync(file)) throw new UsageError(`${CONFIG_FILE} がありません`);
+  const project = parseConfig(readFileSync(file, 'utf8')).projects.find((p) => p.name === name);
+  if (!project) throw new UsageError(`projects に ${name} がありません`);
+  return path.join(root, project.root);
 }
 
 /** 変更したソースだけにミューテーションテストを絞るための、各ツールに渡す指定。 */

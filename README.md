@@ -42,6 +42,23 @@ node <quality-meter の場所>/dist/cli.js check --base origin/main --html repor
 - `--pdf` には Chrome、Chromium、Edge のどれかと、日本語のフォントが必要です。自動で見つからなければ、環境変数 `QM_BROWSER` に実行ファイルのパスを書きます。
 - `--title` を省くと、最新のコミットの件名を出します。
 
+### 画面を E2E テストで確かめるアプリのカバレッジ
+
+画面を主に E2E テストで確かめていると、単体テストだけのカバレッジは実際より低く出ます。E2E テストがブラウザーで実行した分を重ねられます。
+
+1. アプリを開発用のサーバー(`vite`)で動かし、E2E テストを実行します。本番用のビルドでは、1 つの分岐の位置が単体テストと食い違うため使いません。
+2. テストごとに Playwright の `page.coverage.startJSCoverage({ resetOnNavigation: false })` で記録し、`stopJSCoverage()` の結果を 1 つのフォルダーに書きます。`source` の内容は同じフォルダーの `.js` に分けて保存し、JSON の `source` にはそのファイル名を書きます。同じ内容のファイルは 1 つで足ります。
+3. `qm browser-coverage --input <フォルダー> --project frontend --output frontend/coverage/e2e.json` で変えます。
+4. 設定の `coverage` に、単体テストのレポート、E2E のレポートの順に並べます。どちらかで実行した処理を、実行したとみなします。
+
+```yaml
+coverage:
+  - { format: vitest-json, path: coverage/coverage-final.json }
+  - { format: vitest-json, path: coverage/e2e.json }
+```
+
+カバレッジは「実行したか」だけを表します。E2E テストが、実行した処理の結果まで確かめたとは限りません。
+
 静的解析の指摘やアーキテクチャ規則の違反がすでにある場合は、最初に `qm baseline` で `quality-meter-baseline.json` に記録します。以後は、記録にないものだけを新規と数えます。
 
 設定は、対象リポジトリのルートの `quality-meter.yml` に書きます。例は [examples/sample-app/quality-meter.yml](examples/sample-app/quality-meter.yml) にあります。

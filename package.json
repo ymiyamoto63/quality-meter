@@ -16,6 +16,9 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@bcoe/v8-coverage": "^1.0.2",
+    "acorn": "^8.19.2",
+    "ast-v8-to-istanbul": "^1.1.1",
     "fast-xml-parser": "^5.12.2",
     "picomatch": "^4.0.7",
     "tree-sitter-java": "^0.23.5",
