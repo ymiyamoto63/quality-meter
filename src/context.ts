@@ -3,7 +3,7 @@ import path from 'node:path';
 import picomatch from 'picomatch';
 import { BASELINE_FILE, parseBaseline, type Baseline } from './baseline.js';
 import { CONFIG_FILE, parseConfig, type Config, type ProjectConfig } from './config.js';
-import { EXCEPTIONS_FILE, exemptWith, isExpired, parseExceptions, type Exempt } from './exceptions.js';
+import { EXCEPTIONS_FILE, exemptWith, isApproved, isExpired, parseExceptions, type Exempt } from './exceptions.js';
 import { Git } from './git.js';
 import { UsageError, type Changes, type CheckResult, type Finding, type GateResult } from './types.js';
 
@@ -135,7 +135,9 @@ export function prepare(
   const known = companion(BASELINE_FILE);
   const exceptionText = companion(EXCEPTIONS_FILE);
   const exceptions = exceptionText === undefined ? [] : parseExceptions(exceptionText);
-  const expired = exceptions.filter((e) => isExpired(e, today));
+  const pending = exceptions.filter((e) => !isApproved(e));
+  for (const e of pending) warnings.push(`承認の記録がない例外は使いません: ${e.gate} ${e.rule} ${e.file}`);
+  const expired = exceptions.filter((e) => isApproved(e) && isExpired(e, today));
   for (const e of expired) warnings.push(`期限が切れた例外は使いません: ${e.gate} ${e.rule} ${e.file}(${e.expires} まで)`);
 
   const context: Context = {
@@ -145,7 +147,7 @@ export function prepare(
     config,
     changes: git.changes(base),
     baseline: known === undefined ? {} : parseBaseline(known),
-    exempt: exemptWith(exceptions.filter((e) => !expired.includes(e))),
+    exempt: exemptWith(exceptions.filter((e) => !pending.includes(e) && !expired.includes(e))),
     warnings,
     excluded: matcher(config.exclude),
   };

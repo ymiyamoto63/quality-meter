@@ -27,7 +27,7 @@ export function partition(
   const exempted: Finding[] = [];
   for (const finding of detected) {
     const approved = exempt(gate, project, finding);
-    if (approved) exempted.push({ ...finding, message: `${finding.message}(例外の理由: ${approved.reason})` });
+    if (approved) exempted.push({ ...finding, message: `${finding.message}(例外の理由: ${approved.reason}。${approved.approvedBy} が ${approved.approved} に承認、${approved.expires} まで)` });
     else findings.push(finding);
   }
   return { findings, exempted };

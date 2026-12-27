@@ -32,6 +32,7 @@ export interface ProjectConfig {
   name: string;
   root: string;
   coverage: CoverageReport[];
+  /** 分けて実行した結果をまとめて読めるよう、パスには * を使える。 */
   mutation: Report<MutationFormat>[];
   /** 人が指定した重要ロジック。ミューテーションスコアの基準を高くする。 */
   critical: string[];
@@ -50,7 +51,8 @@ export interface Config {
   staticAnalysis?: { maxNew: number; severity: Severity };
   architecture?: { maxNew: number };
   testWeakening?: { maxUnexplained: number };
-  mutationScore?: { min: number; criticalMin: number };
+  /** required が false なら、レポートが 1 つもないときは判定しない。ミューテーションテストを毎回は実行しないアプリで使う。 */
+  mutationScore?: { min: number; criticalMin: number; required: boolean };
   requirements?: RequirementsConfig;
   trends?: TrendsConfig;
   verification?: VerificationConfig;
@@ -177,8 +179,9 @@ function parseDeployments(value: unknown): TrendsConfig['deployments'] {
 }
 
 function parseMutationScore(value: unknown): Config['mutationScore'] {
-  const { min, criticalMin } = object(value, 'gates.mutationScore', ['min', 'criticalMin']);
-  return { min: percentage({ min }, 'mutationScore'), criticalMin: percentage({ criticalMin }, 'mutationScore', 'criticalMin') };
+  const { min, criticalMin, required = true } = object(value, 'gates.mutationScore', ['min', 'criticalMin', 'required']);
+  if (typeof required !== 'boolean') throw new UsageError('gates.mutationScore.required は true か false にしてください');
+  return { required, min: percentage({ min }, 'mutationScore'), criticalMin: percentage({ criticalMin }, 'mutationScore', 'criticalMin') };
 }
 
 function percentage(value: unknown, gate: string, key = 'min'): number {

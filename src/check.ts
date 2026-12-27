@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, globSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import picomatch from 'picomatch';
@@ -128,11 +128,24 @@ function measureMutationScore(context: Context, project: ProjectConfig): GateRes
   const newest = newestChange(root, touchedIn(context, project));
   const mutants = new Map<string, Mutant[]>();
   const inScope = new Set<string>();
-  for (const { format, path: report } of project.mutation) {
+  const isCritical = matcher(project.critical.map((c) => path.posix.join(project.root, c)));
+  const reports = project.mutation.flatMap(({ format, path: pattern }) => {
+    const found = globSync(pattern, { cwd: path.join(root, project.root) }).sort();
+    return (found.length > 0 ? found : [pattern]).map((report) => ({ format, path: report, exists: found.length > 0 }));
+  });
+  if (!config.mutationScore!.required && reports.every((r) => !r.exists)) {
+    const critical = [...sources.keys()].filter(isCritical);
+    if (critical.length > 0) {
+      context.warnings.push(`重要ロジックを変えていますが、ミューテーションテストを実行していません: ${critical.join(', ')}`);
+    }
+    return 'ミューテーションテストを実行していないため、判定していません';
+  }
+  for (const { format, path: report } of reports) {
     const parsed = readReport(root, project, report, newest, format === 'pit-xml' ? parsePit : parseStryker);
     const resolve = (file: string) =>
       format === 'pit-xml' ? resolveInProject(root, project, file) : path.posix.normalize(path.posix.join(project.root, file));
-    for (const [file, found] of parsed.mutants) mutants.set(resolve(file), [...(mutants.get(resolve(file)) ?? []), ...found]);
+    // 分けて実行した結果に同じファイルが重なっても、変異を二重に数えない
+    for (const [file, found] of parsed.mutants) if (!mutants.has(resolve(file))) mutants.set(resolve(file), found);
     for (const file of sources.keys()) {
       const relative = path.posix.relative(path.posix.normalize(project.root), file);
       if (parsed.inScope?.(relative, (pattern, f) => matcher([pattern])(f))) inScope.add(file);
@@ -147,7 +160,6 @@ function measureMutationScore(context: Context, project: ProjectConfig): GateRes
       missing.map((file) => ({ file, message: 'ミューテーションテストの対象に入っていません' })),
     );
   }
-  const isCritical = matcher(project.critical.map((c) => path.posix.join(project.root, c)));
   const textOf = (file: string, line: number) => squash(readFileSync(path.join(root, file), 'utf8').split('\n')[line - 1] ?? '');
   return judgeMutationScore(project.name, config.mutationScore!, sources, mutants, isCritical, textOf, context.exempt);
 }
