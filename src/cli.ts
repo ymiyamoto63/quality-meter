@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { BASELINE_FILE, entriesOf, formatBaseline } from './baseline.js';
-import { check, collectBaseline, mutationTargets } from './check.js';
+import { check, collectBaseline, mutationTargets, projectRoot } from './check.js';
+import { readBrowserCoverage } from './collectors/browserCoverage.js';
 import { collectEvidence, writeManifest, type EvidenceFile, type RequirementEvidence } from './evidence.js';
 import { Git } from './git.js';
 import { writePdf } from './pdf.js';
@@ -24,6 +25,8 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
                       全 E2E テストの結果から、要件充足率を判定する
         qm mutation-targets --base <ブランチかコミット> --project <名前>
                       変更したソースを、PIT の targetClasses か StrykerJS の --mutate に渡す形で出す
+        qm browser-coverage --input <記録のフォルダー> --project <名前> --output <出力先>
+                      E2E テストがブラウザーで実行した記録を、設定の coverage(vitest-json)で読める形に変える
         qm baseline   いまある静的解析の指摘とアーキテクチャ規則の違反を、既存のものとして記録する
         qm deployments [--days <日数>]
                       GitHub Actions からデプロイの記録を集め、設定の trends.deployments.path に書く。gh コマンドを使う
@@ -47,7 +50,7 @@ const USAGE = `使い方: qm check --base <ブランチかコミット> [出力�
 
 終了コード: 0 = 合格、1 = 不合格(測定不能を含む。record では、測れなかった指標がある。verification では、指定した重要ロジックに反例か信頼できない結果がある)、2 = 設定や実行の誤り`;
 
-function main(argv: string[]): number {
+async function main(argv: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args: argv,
     allowPositionals: true,
@@ -64,6 +67,7 @@ function main(argv: string[]): number {
       at: { type: 'string' },
       days: { type: 'string' },
       classpath: { type: 'string' },
+      input: { type: 'string' },
       output: { type: 'string' },
       unwind: { type: 'string' },
       help: { type: 'boolean' },
@@ -82,6 +86,14 @@ function main(argv: string[]): number {
   }
   if (positionals.length === 1 && positionals[0] === 'mutation-targets' && values.base && values.project) {
     console.log(mutationTargets(process.cwd(), values.base, values.project));
+    return 0;
+  }
+  if (positionals.length === 1 && positionals[0] === 'browser-coverage' && values.input && values.project && values.output) {
+    const { report, recordedAt } = await readBrowserCoverage(values.input, projectRoot(process.cwd(), values.project));
+    mkdirSync(path.dirname(values.output), { recursive: true });
+    writeFileSync(values.output, JSON.stringify(report));
+    utimesSync(values.output, recordedAt, recordedAt);
+    console.log(`E2E テストが実行したソース ${Object.keys(report).length} 個のカバレッジを ${values.output} に書きました`);
     return 0;
   }
   if (positionals.length === 1 && positionals[0] === 'deployments') {
@@ -174,7 +186,7 @@ function main(argv: string[]): number {
 }
 
 try {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = await main(process.argv.slice(2));
 } catch (e) {
   console.error(e instanceof UsageError || (e as { code?: string }).code?.startsWith('ERR_PARSE_ARGS') ? (e as Error).message : e);
   process.exitCode = 2;

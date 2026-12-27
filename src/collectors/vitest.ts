@@ -1,10 +1,10 @@
-import type { Branch, CoverageByFile, Step } from '../types.js';
+import type { Branch, CoverageByFile, FileCoverage, Step } from '../types.js';
 
 interface Position { line?: number; column?: number | null }
 interface Location { start?: Position; end?: Position }
 interface Report {
   path: string;
-  branchMap: Record<string, { loc: Location; locations: Location[] }>;
+  branchMap: Record<string, { type?: string; loc: Location; locations: Location[] }>;
   b: Record<string, number[]>;
   statementMap?: Record<string, Location>;
   s?: Record<string, number>;
@@ -26,11 +26,26 @@ export function parseVitest(json: string, resolve: (absolutePath: string) => str
         // else のない if では、行き先の位置が空になる
         lines: [branch.loc.start?.line, branch.locations[i]?.start?.line].filter((l) => l !== undefined),
         covered: count > 0,
+        // 終わりの位置は、ビルドの仕方によってずれる
+        at: `${branch.type ?? ''} ${branch.loc.start?.line}:${branch.loc.start?.column} ${i}`,
       }));
     });
     result.set(resolve(file.path), { branches, steps: stepsOf(file) });
   }
   return result;
+}
+
+/**
+ * 同じファイルの、単体テストと E2E テストのように別々に測った結果を重ねる。どちらかで実行していれば、実行したとみなす。
+ * 分岐の数が増えて割合が変わらないよう、先に読んだ結果にある分岐だけを数える。
+ */
+export function overlay(first: FileCoverage, second: FileCoverage): FileCoverage {
+  const branches = new Set(second.branches.filter((b) => b.covered && b.at !== undefined).map((b) => b.at));
+  const steps = new Set(second.steps.filter((s) => s.covered).map((s) => s.lines[0]));
+  return {
+    branches: first.branches.map((b) => (branches.has(b.at) ? { ...b, covered: true } : b)),
+    steps: first.steps.map((s) => (steps.has(s.lines[0]) ? { ...s, covered: true } : s)),
+  };
 }
 
 /** ほかの文を含まない文は、途中の行の変更も対象にする。含む文は、始まりの行だけを見る。 */

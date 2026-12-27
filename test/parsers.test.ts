@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { parseJacoco } from '../src/collectors/jacoco.js';
-import { parseVitest } from '../src/collectors/vitest.js';
+import { overlay, parseVitest } from '../src/collectors/vitest.js';
 import { parseConfig } from '../src/config.js';
 import { judgeBranchCoverage } from '../src/gates/branchCoverage.js';
 import { parseDiff } from '../src/git.js';
@@ -45,9 +45,25 @@ test('Vitest: else のない if は、分岐元の行だけに対応付ける', 
     b: { 0: [1, 0] },
   };
   expect(parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')!.branches).toEqual([
-    { lines: [2, 2], covered: true },
-    { lines: [2], covered: false },
+    expect.objectContaining({ lines: [2, 2], covered: true }),
+    expect.objectContaining({ lines: [2], covered: false }),
   ]);
+});
+
+test('Vitest: 別々に測った結果を重ね、数は先の結果のままにする', () => {
+  const read = (counts: number[], s: number, extra = {}) => {
+    const at = { start: { line: 2, column: 4 } };
+    const file = {
+      path: '/r/a.ts', branchMap: { 0: { type: 'if', loc: at, locations: [at, at] }, ...extra }, b: { 0: counts, 1: [1] },
+      statementMap: { 0: { ...at, end: { line: 2 } } }, s: { 0: s },
+    };
+    return parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')!;
+  };
+  const other = { 1: { type: 'if', loc: { start: { line: 9, column: 0 } }, locations: [{}] } };
+  const both = overlay(read([1, 0], 0), read([0, 3], 1, other));
+  expect(both.branches.map((b) => b.covered)).toEqual([true, true]);
+  expect(both.steps.map((s) => s.covered)).toEqual([true]);
+  expect(overlay(read([1, 0], 1), read([1, 0], 1)).branches.map((b) => b.covered)).toEqual([true, false]);
 });
 
 test('Vitest: 文を含む文は始まりの行だけ、含まない文は途中の行も対象にする', () => {

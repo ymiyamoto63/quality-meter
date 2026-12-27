@@ -7,6 +7,15 @@ inputs:
   command:
     description: check(変更の判定)、requirements(全 E2E の結果による要件の判定)、trends(推移の記録と表示)、verification(形式検証の網羅性)のどれか
     default: check
+  browser-coverage:
+    description: check で、E2E テストがブラウザーで実行した記録(qm browser-coverage が読む形)のフォルダー。空のフォルダーなら変えない
+    default: ''
+  browser-coverage-project:
+    description: 記録を取ったソースの、設定の projects での名前
+    default: frontend
+  browser-coverage-output:
+    description: 変えた結果を書くファイル。設定の coverage に、vitest-json として書いておく
+    default: ''
   evidence:
     description: 要件ごとの証跡、目録、レポートを書く空のフォルダー。command が requirements のときだけ使える
     default: ''
@@ -83,6 +92,20 @@ runs:
           sudo apt-get install -y -qq --no-install-recommends jbmc
         fi
         node "$QM_CLI" prove --classpath "$QM_CLASSPATH" --output verification/jbmc
+    - name: Read what the end-to-end tests ran in the browser
+      if: inputs.browser-coverage != '' && inputs.command == 'check'
+      shell: bash
+      env:
+        QM_CLI: ${{ github.action_path }}/dist/cli.js
+        QM_INPUT: ${{ inputs.browser-coverage }}
+        QM_PROJECT: ${{ inputs.browser-coverage-project }}
+        QM_OUTPUT: ${{ inputs.browser-coverage-output }}
+      run: |
+        if compgen -G "$QM_INPUT/*.json" > /dev/null; then
+          node "$QM_CLI" browser-coverage --input "$QM_INPUT" --project "$QM_PROJECT" --output "$QM_OUTPUT"
+        else
+          echo 'E2E テストの実行の記録がないため、変換しません'
+        fi
     - name: Judge the change
       id: judge
       if: inputs.command != 'trends'

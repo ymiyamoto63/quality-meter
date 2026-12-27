@@ -3,6 +3,8 @@ export interface Branch {
   /** 分岐元(条件式)の行と、行き先の行。どちらかが変更行なら判定の対象にする。 */
   lines: number[];
   covered: boolean;
+  /** 別のレポートの同じ分岐と重ねるための、ソースの中の位置。JaCoCo では入らない。 */
+  at?: string;
 }
 
 /** 実行できる処理。JaCoCo では 1 行、Vitest では同じ行から始まる文を 1 つとする。 */
