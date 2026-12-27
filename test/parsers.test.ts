@@ -69,6 +69,10 @@ describe('変更した処理の実行', () => {
     expect(judge([], true, false, false, true)).toMatchObject({ status: 'fail', value: 50, findings: [{ line: 2, message: expect.stringContaining('3 行目まで') }] });
     expect(judge([], true, true)).toMatchObject({ status: 'pass', value: 100 });
   });
+  test('離れた場所の変更は、別の件として示す', () => {
+    const file = { branches: [], steps: [{ lines: [1], covered: false }, { lines: [9], covered: false }] };
+    expect(judgeBranchCoverage('p', 80, new Map([['a', new Set([1, 9])]]), new Map([['a', file]])).findings.map((f) => f.line)).toEqual([1, 9]);
+  });
   test('分岐が足りていても、実行していない処理が多ければ不合格', () => {
     expect(judge([{ lines: [1], covered: true }], true, false, true, true)).toMatchObject({ status: 'fail', value: 100, steps: { value: 75 } });
   });

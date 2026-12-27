@@ -23,7 +23,7 @@ export function judgeBranchCoverage(
     const missed = countMissed(branches);
     for (const [line, count] of missed) findings.push({ file, line, message: `未実行の分岐が ${count} 件あります` });
     // 分岐の未実行を示した行は、繰り返さない
-    for (const { from, to } of ranges(run.filter((s) => !s.covered && !missed.has(s.lines[0]!)).map((s) => s.lines[0]!), run)) {
+    for (const { from, to } of ranges(run.filter((s) => !s.covered && !missed.has(s.lines[0]!)).map((s) => s.lines[0]!), run, lines)) {
       findings.push({ file, line: from, message: from === to ? '実行されていない処理です' : `${to} 行目まで、実行されていない処理です` });
     }
   }
@@ -63,12 +63,13 @@ function percent({ covered, total }: Ratio): number {
   return Math.floor((covered / total) * 1000) / 10;
 }
 
-/** 間に実行された処理を挟まない行を、1 つの範囲にまとめる。 */
-function ranges(missed: number[], all: Step[]): { from: number; to: number }[] {
+/** 続けて変更した行のうち、間に実行された処理を挟まないものを、1 つの範囲にまとめる。 */
+function ranges(missed: number[], all: Step[], changed: Set<number>): { from: number; to: number }[] {
   const skipped = new Set(missed);
   const found: { from: number; to: number }[] = [];
   let open = false;
   for (const line of all.map((s) => s.lines[0]!).sort((a, b) => a - b)) {
+    if (open && !isContinuous(found.at(-1)!.to, line, changed)) open = false;
     if (!skipped.has(line)) open = false;
     else if (open) found.at(-1)!.to = line;
     else {
@@ -77,6 +78,11 @@ function ranges(missed: number[], all: Step[]): { from: number; to: number }[] {
     }
   }
   return found;
+}
+
+function isContinuous(from: number, to: number, changed: Set<number>): boolean {
+  for (let line = from; line <= to; line++) if (!changed.has(line)) return false;
+  return true;
 }
 
 /** 分岐元の行ごとの、未実行の分岐の数。 */
