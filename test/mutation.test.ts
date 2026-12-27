@@ -59,7 +59,7 @@ projects:
   api:
     root: api
     coverage: { format: jacoco-xml, path: out/j.xml }
-    mutation: { format: pit-xml, path: "out/*/m.xml" }
+    mutation: { format: pit-xml, path: "out/*/m.xml", exclude: ["**/*Configuration.java"] }
     critical: ["src/main/java/app/A.java"]
 gates:
   branchCoverage: { min: 0 }
@@ -114,6 +114,15 @@ gates:
     write(JAVA, 'class A { int a() { return b + 1; } }\n');
     write('api/out/0/m.xml', '<mutations/>');
     expect(gate('api')).toMatchObject({ status: 'not_measured', findings: [{ file: JAVA }] });
+  });
+  test('ツールの設定で変異を入れないクラスは、測定漏れとしない', () => {
+    const code = (name: string) => `class ${name} { int a() { return b + 1; } }\n`;
+    write('api/src/main/java/app/WebConfiguration.java', code('WebConfiguration'));
+    write('api/out/0/m.xml', '<mutations/>');
+    expect(gate('api').status).toBe('not_applicable');
+    write('api/src/main/java/app/B.java', code('B'));
+    write('api/out/0/m.xml', '<mutations/>');
+    expect(gate('api')).toMatchObject({ status: 'not_measured', findings: [{ file: 'api/src/main/java/app/B.java' }] });
   });
   test('分けて実行した結果をまとめ、重なったファイルの変異は二重に数えない', () => {
     write(JAVA, 'class A { int a() { return b + 1; } }\n');
