@@ -88,7 +88,7 @@ function measureCoverage(context: Context, project: ProjectConfig): GateResult |
   const coverage: CoverageByFile = new Map();
   for (const report of project.coverage) {
     const parsed = readReport(root, project, report.path, newest, (text) => parseCoverage(root, project, report, text));
-    for (const [file, branches] of parsed) coverage.set(file, branches);
+    for (const [file, found] of parsed) coverage.set(file, found);
   }
 
   const missing = [...sources.keys()].filter(

@@ -2,7 +2,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import path from 'node:path';
 import type { CoverageByFile } from '../types.js';
 
-interface Line { nr: string; mb: string; cb: string }
+interface Line { nr: string; mi?: string; ci?: string; mb: string; cb: string }
 interface SourceFile { name: string; line?: Line[] }
 interface Package { name: string; sourcefile?: SourceFile[] }
 interface Container { group?: Container[]; package?: Package[] }
@@ -31,7 +31,9 @@ export function parseJacoco(xml: string, resolve: (sourcePath: string) => string
           ...repeat(Number(line.cb), { lines: [Number(line.nr)], covered: true }),
           ...repeat(Number(line.mb), { lines: [Number(line.nr)], covered: false }),
         ]);
-        result.set(resolve(path.posix.join(pkg.name, file.name)), branches);
+        const steps = (file.line ?? []).filter((line) => Number(line.mi ?? 0) + Number(line.ci ?? 0) > 0)
+          .map((line) => ({ lines: [Number(line.nr)], covered: Number(line.ci) > 0 }));
+        result.set(resolve(path.posix.join(pkg.name, file.name)), { branches, steps });
       }
     }
   };

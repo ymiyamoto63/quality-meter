@@ -28,7 +28,8 @@ describe('parseDiff', () => {
 test('JaCoCo: 行ごとの分岐数を読み、複数モジュールの group もたどる', () => {
   const xml = `<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="r"><group name="m">
     <package name="app/order"><sourcefile name="A.java"><line nr="7" mi="0" ci="1" mb="1" cb="3"/></sourcefile></package></group></report>`;
-  const branches = parseJacoco(xml, (p) => `src/${p}`).get('src/app/order/A.java')!;
+  const { branches, steps } = parseJacoco(xml, (p) => `src/${p}`).get('src/app/order/A.java')!;
+  expect(steps).toEqual([{ lines: [7], covered: true }]);
   expect(branches.map((b) => b.covered)).toEqual([true, true, true, false]);
   expect(branches[0]!.lines).toEqual([7]);
 });
@@ -43,24 +44,51 @@ test('Vitest: else のない if は、分岐元の行だけに対応付ける', 
     branchMap: { 0: { loc: { start: { line: 2 } }, locations: [{ start: { line: 2 } }, {}] } },
     b: { 0: [1, 0] },
   };
-  expect(parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')).toEqual([
+  expect(parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')!.branches).toEqual([
     { lines: [2, 2], covered: true },
     { lines: [2], covered: false },
   ]);
+});
+
+test('Vitest: 文を含む文は始まりの行だけ、含まない文は途中の行も対象にする', () => {
+  const at = (from: number, to: number) => ({ start: { line: from }, end: { line: to } });
+  const file = { path: '/r/a.ts', branchMap: {}, b: {}, statementMap: { 0: at(1, 6), 1: at(2, 4), 2: at(5, 5), 3: at(5, 5) }, s: { 0: 1, 1: 0, 2: 1, 3: 0 } };
+  expect(parseVitest(JSON.stringify({ x: file }), (p) => p.slice(3)).get('a.ts')!.steps).toEqual([
+    { lines: [1], covered: true },
+    { lines: [2, 3, 4], covered: false },
+    { lines: [5], covered: false },
+  ]);
+});
+
+describe('変更した処理の実行', () => {
+  const steps = (...covered: boolean[]) => covered.map((c, i) => ({ lines: [i + 1], covered: c }));
+  const judge = (branches: { lines: number[]; covered: boolean }[], ...covered: boolean[]) =>
+    judgeBranchCoverage('p', 80, new Map([['a', new Set([1, 2, 3, 4])]]), new Map([['a', { branches, steps: steps(...covered) }]]));
+
+  test('分岐がなければ、実行した処理の割合で判定し、続く行を 1 件にまとめる', () => {
+    expect(judge([], true, false, false, true)).toMatchObject({ status: 'fail', value: 50, findings: [{ line: 2, message: expect.stringContaining('3 行目まで') }] });
+    expect(judge([], true, true)).toMatchObject({ status: 'pass', value: 100 });
+  });
+  test('分岐が足りていても、実行していない処理が多ければ不合格', () => {
+    expect(judge([{ lines: [1], covered: true }], true, false, true, true)).toMatchObject({ status: 'fail', value: 100, steps: { value: 75 } });
+  });
+  test('分岐の未実行を示した行は、繰り返さない', () => {
+    expect(judge([{ lines: [1], covered: false }], false).findings).toHaveLength(1);
+  });
 });
 
 describe('judgeBranchCoverage', () => {
   const branches = (covered: number, missed: number) =>
     Array.from({ length: covered + missed }, (_, i) => ({ lines: [1], covered: i < covered }));
   const judge = (covered: number, missed: number) =>
-    judgeBranchCoverage('p', 80, new Map([['a', new Set([1])]]), new Map([['a', branches(covered, missed)]]));
+    judgeBranchCoverage('p', 80, new Map([['a', new Set([1])]]), new Map([['a', { branches: branches(covered, missed), steps: [] }]]));
 
   test('基準ちょうどは合格', () => expect(judge(4, 1)).toMatchObject({ status: 'pass', value: 80 }));
   test('基準をわずかに下回る値を 80% と表示しない', () =>
     expect(judge(1599, 401)).toMatchObject({ status: 'fail', value: 79.9 }));
   test('変更していない行の未実行は数えない', () =>
     expect(
-      judgeBranchCoverage('p', 80, new Map([['a', new Set([2])]]), new Map([['a', branches(0, 4)]])).status,
+      judgeBranchCoverage('p', 80, new Map([['a', new Set([2])]]), new Map([['a', { branches: branches(0, 4), steps: [] }]])).status,
     ).toBe('not_applicable'));
 });
 

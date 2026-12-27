@@ -1,6 +1,6 @@
 import type { EvidenceFile, RequirementEvidence } from './evidence.js';
 import { EVIDENCE_NAME } from './gates/requirements.js';
-import { NAME, PERCENT } from './report.js';
+import { isExpectation, NAME, PERCENT } from './report.js';
 import { area, esc, page, type About } from './reportParts.js';
 import { trendSection } from './trends/html.js';
 import type { TrendRecord } from './trends/history.js';
@@ -34,7 +34,7 @@ const PLAIN: Record<GateResult['id'], Plain> = {
   },
   branchCoverage: {
     question: '変更した処理を、テストで確かめたか',
-    meaning: 'プログラムは条件によって動きが分かれます。今回変更した箇所の動きのうち、テストで実際に動かした割合です。',
+    meaning: 'プログラムは条件によって動きが分かれます。今回変更した箇所の動きのうち、テストで実際に動かした割合です。変更した処理そのものを一度でも動かしたかも調べます。',
     risk: '一度も動かしていない処理に不具合があっても、公開するまで気づけません。',
     next: '確かめていない動きのテストを追加するよう、開発担当に依頼してください。',
   },
@@ -82,6 +82,7 @@ const STATUS: Record<GateStatus, { label: string; icon: string }> = {
 const COUNT = {
   requirements: { unit: '件', text: (done: number, all: number) => `必須の要件 ${all} 件のうち ${done} 件を確認` },
   branchCoverage: { unit: '通り', text: (done: number, all: number) => `${all} 通りの動きのうち ${done} 通りを確認` },
+  steps: { unit: 'か所', text: (done: number, all: number) => `変更した処理 ${all} か所のうち ${done} か所を実行` },
   mutationScore: { unit: 'か所', text: (done: number, all: number) => `わざと入れた誤り ${all} か所のうち ${done} か所を発見` },
 };
 
@@ -112,13 +113,14 @@ ${overview(gates)}
 </section>
 ${result.warnings.length > 0 ? `<section class="note"><h2>判定についての注意</h2><ul>${result.warnings.map((w) => `<li>${esc(w)}</li>`).join('')}</ul></section>` : ''}
 ${problems.length > 0 ? `<section><h2>承認の前に必要なこと</h2><ol class="actions">${problems.map(action).join('')}</ol></section>` : ''}
+${attention('正しさの基準が変わったテスト', '「こうなるはず」という答えのほうを書き換えています。仕様の変更に合わせたものか、誤った動きに合わせたものかは機械では決められないため、合否には数えていません。仕様の変更に合わせたものかを、開発担当に必ず確認してください。', gates, (g) => g.notices?.filter(isExpectation))}
 <section>
 <h2>検査ごとの結果</h2>
 ${ORDER.map((id) => card(id, gates.filter((g) => g.id === id))).join('')}
 </section>
 ${trendSection(history)}
 ${evidenceSection(evidence, sourceOf)}
-${attention('人が見て確かめてほしい変更', '合否には数えていません。意図した変更かどうかを、開発担当に確認してください。', gates, (g) => g.notices)}
+${attention('人が見て確かめてほしい変更', '合否には数えていません。意図した変更かどうかを、開発担当に確認してください。', gates, (g) => g.notices?.filter((f) => !isExpectation(f)))}
 ${attention('承認済みの例外', '理由と期限を付けて人が事前に承認したため、不合格に数えていないものです。', gates, (g) => g.exempted)}
 <section class="guide">
 <h2>この判定の見方</h2>
@@ -169,6 +171,9 @@ function shortResult(g: GateResult): string {
   if (g.value === undefined) return STATUS[g.status].label;
   if (!PERCENT.includes(g.id)) return `${g.value} 件(許容は ${g.threshold} 件まで)`;
   if (g.value < g.threshold) return `${g.value}%(基準は ${g.threshold}% 以上)`;
+  if (g.steps && g.steps.value < g.steps.threshold) {
+    return `変更した処理のうち、動かしたのは ${g.steps.value}%(基準は ${g.steps.threshold}% 以上)`;
+  }
   if (g.critical && g.critical.value < g.critical.threshold) {
     return `重要な業務ルールで ${g.critical.value}%(基準は ${g.critical.threshold}% 以上)`;
   }
@@ -189,13 +194,15 @@ function body(g: GateResult): string {
     return `<p>${esc(g.status === 'not_measured' ? NOT_MEASURED.risk : g.reason)}</p>`;
   }
   if (!PERCENT.includes(g.id)) return `<p class="figure"><b>${g.value}</b> 件<span>許容は ${g.threshold} 件まで</span></p>`;
+  // 変更行に分岐がなければ、処理の実行だけを見せる
+  if (g.steps && g.total === undefined) return meter('steps', g.steps);
   const main = meter(g.id, { value: g.value, threshold: g.threshold, covered: g.covered ?? 0, total: g.total ?? 0 });
-  const other = g.status === 'fail' && g.value >= g.threshold && !(g.critical && g.critical.value < g.critical.threshold)
+  const other = g.status === 'fail' && g.value >= g.threshold && !(g.steps && g.steps.value < g.steps.threshold) && !(g.critical && g.critical.value < g.critical.threshold)
     ? `<p>${esc(shortResult(g))}</p>` : '';
-  return main + (g.critical ? `<p class="part">うち、重要な業務ルール</p>${meter(g.id, g.critical)}` : '') + other;
+  return main + (g.steps ? `<p class="part">変更した処理を、一度でも動かしたか</p>${meter('steps', g.steps)}` : '') + (g.critical ? `<p class="part">うち、重要な業務ルール</p>${meter(g.id, g.critical)}` : '') + other;
 }
 
-function meter(id: GateResult['id'], m: NonNullable<GateResult['critical']>): string {
+function meter(id: GateResult['id'] | 'steps', m: NonNullable<GateResult['critical']>): string {
   const missing = Math.max(0, Math.ceil((m.threshold * m.total) / 100) - m.covered);
   const { text, unit } = COUNT[id as keyof typeof COUNT];
   const count = `${text(m.covered, m.total)}${missing > 0 ? `。基準まであと ${missing} ${unit}` : ''}`;

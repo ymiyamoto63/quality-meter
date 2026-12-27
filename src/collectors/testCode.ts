@@ -11,6 +11,12 @@ export interface Assertion {
   matcher: string;
   expected: string;
   strength: Strength;
+  /** 1 つの検証で、まとめて一致を確かめる値の数。1 つなら省く。 */
+  values?: number;
+  /** 条件が成り立ったときだけ実行される。 */
+  conditional?: true;
+  /** 共通の関数の中にある検証なら、その名前。 */
+  helper?: string;
 }
 
 export interface TestCase {
@@ -22,8 +28,10 @@ export interface TestCase {
   assertions: Assertion[];
   /** 前後の処理(beforeEach など)にある検証。同じ範囲のテストすべてに共通する。 */
   shared: Assertion[];
-  /** 直接書かれた入力の件数。数えられなければ undefined。 */
-  cases?: number;
+  /** 入力を変えて繰り返すテストの、入力の一覧。繰り返さなければ undefined。 */
+  cases?: string[] | 'unknown';
+  /** 性質テストで、自動で作る入力の数。指定がなければ 'default'。 */
+  tries?: number | 'default';
   body: string;
 }
 
@@ -55,6 +63,42 @@ export function lineOf(node: Node): number {
 /** 固定値どうしの比較は、何も検証していない。 */
 export function isLiteral(node: Node | undefined): boolean {
   return node !== undefined && /^(true|false|null|undefined|number|string|\w+_literal)$/.test(node.type) && node.type !== 'class_literal';
+}
+
+/** 条件が成り立ったときだけ実行される検証は、実行されないまま合格しうる。 */
+export function conditionally(assertions: Assertion[]): Assertion[] {
+  return assertions.map((a) => ({ ...a, strength: 0, conditional: true }));
+}
+
+/**
+ * 文の並びの中の検証。途中で return するかもしれない if より後は、条件付きとみなす。
+ * @param read 1 つの文の中の検証。
+ */
+export function inSequence(statements: Node[], read: (statement: Node) => Assertion[]): Assertion[] {
+  let mayHaveLeft = false;
+  const found: Assertion[] = [];
+  for (const statement of statements) {
+    const inside = read(statement);
+    found.push(...(mayHaveLeft ? conditionally(inside) : inside));
+    if (statement.type === 'return_statement') break;
+    if (statement.type === 'if_statement' && leaves(statement)) mayHaveLeft = true;
+  }
+  return found;
+}
+
+function leaves(node: Node): boolean {
+  if (node.type === 'return_statement') return true;
+  if (/lambda|function|class|method/.test(node.type)) return false;
+  return named(node).some(leaves);
+}
+
+export function contains(node: Node, type: string): boolean {
+  return node.type === type || named(node).some((n) => contains(n, type));
+}
+
+/** 変数を、それ自身と比べている。呼び出しは、毎回同じ結果になることの確認でありうるため含めない。 */
+export function comparesItself(subject: string, expected: string): boolean {
+  return subject !== '' && subject === expected && !subject.includes('(');
 }
 
 /** a > 0 のような条件式を真偽で確かめる書き方は、値の一致より弱い。 */
