@@ -27,10 +27,17 @@ export function toMarkdown(result: CheckResult): string {
     const value = g.value === undefined ? '-' : `${g.value}${PERCENT.includes(g.id) ? '%' : ' 件'}`;
     out.push(`| ${NAME[g.id]} | ${g.project} | ${LABEL[g.status]} | ${value} | ${g.reason} |`);
   }
+  const notices = result.gates.flatMap((g) => g.notices ?? []);
+  section(out, '⚠️ 期待値が変わったテスト: 仕様の変更に合わせたものかを、人が確認してください(合否には数えません)', notices.filter(isExpectation));
   section(out, '該当箇所', result.gates.flatMap((g) => g.findings));
   section(out, '承認済みの例外', result.gates.flatMap((g) => g.exempted ?? []));
-  section(out, '確認してほしい変更(合否には数えません)', result.gates.flatMap((g) => g.notices ?? []));
+  section(out, '確認してほしい変更(合否には数えません)', notices.filter((f) => !isExpectation(f)));
   return `${out.join('\n')}\n`;
+}
+
+/** 期待値の書き換えは、正しいかどうかを機械で決められないため、ほかの変更と分けて目立たせる。 */
+export function isExpectation(finding: Finding): boolean {
+  return finding.rule === 'expectationChanged';
 }
 
 function section(out: string[], title: string, findings: Finding[]): void {

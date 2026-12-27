@@ -49,6 +49,7 @@ node <quality-meter の場所>/dist/cli.js check --base origin/main --html repor
 ## 判定の規則
 
 - 分岐元の行か、分岐の行き先の行が変更されていれば、その分岐を数えます。
+- 変更した処理が、テストで一度でも実行されたかも、同じ基準で判定します。分岐のない変更は、この割合だけで判定します。
 - プロジェクトごとに判定し、1 つでも不合格なら全体を不合格にします。
 - レポートがない、読めない、ソースより古い、変更したファイルを含まない場合は「測定不能」とし、不合格にします。
 - 設定、既存の指摘の記録、例外は、変更前(base)の版を使います。同じ変更の中で書き換えたり新しく置いたりしても効きません。設定を最初に導入する変更だけは、作業中の版を使います。
@@ -89,14 +90,18 @@ files=$(qm mutation-targets --base origin/main --project frontend)
 | --- | --- |
 | `testRemoved` | テストがなくなった |
 | `testDisabled` | `skip`、`only`、`@Disabled`、`assumeTrue` などが増えた |
-| `assertionRemoved` | テストの中の検証が減った |
-| `assertionWeakened` | `toBe` から `toBeTruthy` のように、検証が緩くなった |
-| `caseRemoved` | `test.each` や `@ValueSource` に直接書いた入力が減った |
+| `assertionRemoved` | テストの中の検証が減った。`AssertionError` を受け取って続ける `try` の中の検証と、変数をそれ自身と比べる検証は数えない |
+| `assertionWeakened` | `toBe` から `toBeTruthy` のように、検証が緩くなった。条件が成り立ったときだけ実行されるようになった |
+| `caseRemoved` | `test.each`、`@ValueSource`、同じファイルの一覧や `@MethodSource` の入力が減った。jqwik の `tries` が減った |
 | `measurementExcluded` | `v8 ignore`、`@Generated`、`Stryker disable`、`@SuppressFBWarnings` が増えた |
 
 `beforeEach` や `@BeforeEach` などの前後の処理へ移した検証は、減ったとみなしません。前後の処理の検証そのものが減ったら、1 件として数えます。
 
-名前の変更とファイルの移動は、テストの本文の一致度で追います。期待値の変更とモックの追加は、合否に数えずに知らせます。
+名前の変更とファイルの移動は、テストの本文の一致度で追います。
+
+テストの分割、統合、パラメーター化では、テストごとの検証は減っても、全体では減りません。なくなった検証の一つ一つに、別のテストで増えたほぼ同じ検証が見つかれば、移したとみなします。このときも、移り先を合否に数えずに知らせます。
+
+期待値の変更は、仕様の変更に合わせたのか、誤った動きに合わせたのかを機械で決められません。合否には数えず、レポートの上のほうに「人が確認する項目」として分けて示します。モックの追加も、合否に数えずに知らせます。
 
 ### 要件充足率
 

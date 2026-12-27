@@ -73,6 +73,21 @@ describe('承認者向けのレポート', () => {
     for (const text of ['設定は作業中の版です', '承認済みの例外', '例外の内容', '人が見て確かめてほしい変更', '変更の内容']) expect(html).toContain(text);
   });
 
+  test('期待値の書き換えは、ほかの変更と分けて、検査ごとの結果より前に示す', () => {
+    const notices = [{ file: 'a.spec.ts', rule: 'expectationChanged', message: '期待値の内容' }, { file: 'b.spec.ts', message: 'ほかの内容' }];
+    const html = report([gate({ id: 'testWeakening', notices })]);
+    expect(html.indexOf('期待値の内容')).toBeGreaterThan(html.indexOf('正しさの基準が変わったテスト'));
+    expect(html.indexOf('検査ごとの結果')).toBeGreaterThan(html.indexOf('期待値の内容'));
+    expect(html.indexOf('ほかの内容')).toBeGreaterThan(html.indexOf('検査ごとの結果'));
+  });
+
+  test('変更行に分岐がなければ、処理の実行だけを示す', () => {
+    const steps = { value: 50, threshold: 80, covered: 1, total: 2 };
+    const html = report([gate({ value: 50, covered: undefined, total: undefined, steps })]);
+    expect(html).toContain('変更した処理 2 か所のうち 1 か所を実行');
+    expect(html).not.toContain('通りの動きのうち');
+  });
+
   test('コードや題名に含まれる記号を、HTML として解釈させない', () => {
     const evil = '<img src=x onerror="alert(1)">';
     const html = toHtml({

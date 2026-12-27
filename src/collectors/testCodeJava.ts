@@ -1,11 +1,13 @@
 import type { Node } from 'web-tree-sitter';
-import { flat, isLiteral, isLooseCondition, lineOf, named, type Assertion, type Strength, type TestCase, type TestFile } from './testCode.js';
+import {
+  comparesItself, conditionally, contains, flat, inSequence, isLiteral, isLooseCondition, lineOf, named, type Assertion, type Strength, type TestCase, type TestFile,
+} from './testCode.js';
 
 const TEST = new Set(['Test', 'ParameterizedTest', 'RepeatedTest', 'TestFactory', 'TestTemplate', 'ArchTest', 'Property', 'Example']);
 const MARKER = /^(Disabled|Enabled|Ignore$|ArchIgnore$)/;
 const HOOK = /^(Before|After)(Each|All)?$/;
 const MOCK = /^(MockitoBean|MockitoSpyBean|MockBean|SpyBean|Mock|Spy)$/;
-const SOURCE = /^(ValueSource|CsvSource|EnumSource)$/;
+const SOURCE = /^(ValueSource|CsvSource|EnumSource|MethodSource)$/;
 const TYPES = ['class_declaration', 'record_declaration', 'enum_declaration', 'interface_declaration'];
 const FLUENT = /^(assertThat|then$)/;
 /** AssertJ で、検証ではなく対象の選択や説明をする呼び出し。 */
@@ -16,6 +18,10 @@ const PARTIAL = /^(contains(?!Exactly|Only|Entry$|Entries)\w*|doesNotContain\w*|
 /** Mockito と Hamcrest の緩い照合。対象アプリ自身の同じ名前のメソッドは含めない。 */
 const LOOSE_VALUE = /(?<![\w.])((Argument)?Matchers\.|Mockito\.)?(any\w*|notNull|isNotNull|notNullValue|not|containsString|startsWith|greaterThan\w*|lessThan\w*|atLeast\w*|atMost\w*)\(/;
 const BROAD_EXCEPTION = /^(Exception|RuntimeException|Throwable|Error)\.class$/;
+const EXCEPTION = /(Exception|Error|Throwable)\.class$/;
+const INSTANCE = /^(isInstanceOf|assertInstanceOf)$/;
+const EQUALS = /^(isEqualTo|isSameAs)$/;
+const FAILURE = /\b(AssertionError|Throwable|Error)\b/;
 
 /** 同じ名前のメソッド(オーバーロード)をすべて持つ。 */
 type Methods = Map<string, Node[]>;
@@ -57,7 +63,8 @@ export function readJava(root: Node): Omit<TestFile, 'broken'> {
         ? [{ subject: name, matcher: 'ArchTest', expected: flat(body), strength: 2 }]
         : body ? assertionsIn(body, methods, new Set([node.id])) : [],
       shared,
-      cases: countCases(attached),
+      cases: casesOf(attached, name, methods),
+      ...triesOf(attached),
       body: flat(body),
     });
   };
@@ -89,19 +96,54 @@ function assumptions(body: Node): string[] {
   });
 }
 
-function countCases(attached: { name: string; node: Node }[]): number | undefined {
+function casesOf(attached: { name: string; node: Node }[], test: string, methods: Methods): TestCase['cases'] {
   const sources = attached.filter((a) => SOURCE.test(a.name));
-  if (sources.length === 0) return undefined;
-  return sources.reduce((sum, { node }) => {
+  if (sources.length === 0) return attached.some((a) => a.name === 'ParameterizedTest') ? 'unknown' : undefined;
+  const found = sources.map(({ name, node }) => {
+    if (name === 'MethodSource') return supplied(node, test, methods);
     const list = node.descendantsOfType('element_value_array_initializer')[0];
-    if (list) return sum + named(list).length;
+    if (list) return named(list).map(flat);
     const text = node.text;
-    return sum + (text.includes('"""') ? text.split('\n').filter((l) => l.trim() !== '').length - 2 : 1);
-  }, 0);
+    return text.includes('"""') ? text.split('\n').map((l) => l.trim()).filter((l) => l !== '').slice(1, -1) : [flat(node)];
+  });
+  return found.every((f) => f !== undefined) ? found.flat() : 'unknown';
+}
+
+/** 同じファイルのメソッドが Stream.of(...) や List.of(...) で返す入力。 */
+function supplied(source: Node, test: string, methods: Methods): string[] | undefined {
+  const names = source.descendantsOfType('string_literal').flatMap((s) => (s ? [s.text.slice(1, -1)] : []));
+  const found = (names.length > 0 ? names : [test]).map((name) => {
+    const body = methods.get(name)?.[0]?.childForFieldName('body');
+    const statement = named(body).at(-1);
+    const value = statement?.type === 'return_statement' ? named(statement)[0] : undefined;
+    return value?.type === 'method_invocation' && /^(Stream|List|Set|Arrays)\.(of|asList)$/.test(`${flat(value.childForFieldName('object'))}.${value.childForFieldName('name')!.text}`)
+      ? named(value.childForFieldName('arguments')).map(flat) : undefined;
+  });
+  return found.every((f) => f !== undefined) ? found.flat() : undefined;
+}
+
+/** jqwik の性質テストが試す入力の数。 */
+function triesOf(attached: { name: string; node: Node }[]): Pick<TestCase, 'tries'> {
+  const property = attached.find((a) => a.name === 'Property');
+  if (!property) return {};
+  const tries = /\btries\s*=\s*([^,)]+)/.exec(property.node.text)?.[1]?.replaceAll('_', '').trim();
+  if (tries === undefined) return { tries: 'default' };
+  return /^\d+$/.test(tries) ? { tries: Number(tries) } : {};
 }
 
 function assertionsIn(node: Node, methods: Methods, seen: Set<number>): Assertion[] {
-  if (node.type !== 'method_invocation') return named(node).flatMap((n) => assertionsIn(n, methods, seen));
+  const read = (n: Node) => assertionsIn(n, methods, seen);
+  if (node.type === 'block') return inSequence(named(node), read);
+  if (node.type === 'if_statement' || node.type === 'ternary_expression') {
+    const condition = node.childForFieldName('condition');
+    return named(node).flatMap((n) => (n.id === condition?.id ? read(n) : conditionally(read(n))));
+  }
+  if (node.type === 'switch_block') return conditionally(named(node).flatMap(read));
+  if (node.type === 'try_statement' && named(node).some((n) => swallows(n, read))) {
+    const body = node.childForFieldName('body');
+    return named(node).filter((n) => n.id !== body?.id).flatMap(read);
+  }
+  if (node.type !== 'method_invocation') return named(node).flatMap(read);
 
   const chain: Call[] = [];
   let at: Node | null = node;
@@ -124,24 +166,41 @@ function assertionsIn(node: Node, methods: Methods, seen: Set<number>): Assertio
   return [...chain.filter((c) => ASSERTION.test(c.name)).flatMap((c) => single(c, node)), ...nested];
 }
 
+/** 検証の失敗を受け取って、そのまま続ける catch。 */
+function swallows(node: Node, read: (n: Node) => Assertion[]): boolean {
+  if (node.type !== 'catch_clause') return false;
+  const type = named(named(node).find((n) => n.type === 'catch_formal_parameter')).find((n) => n.type === 'catch_type');
+  const body = node.childForFieldName('body');
+  return FAILURE.test(flat(type)) && body !== null && !contains(body, 'throw_statement') && read(body).length === 0;
+}
+
 /** 呼ばれたメソッドの中の検証。引数の数で決まらないときは、検証が最も少ないものとみなす。 */
 function called(call: Call, methods: Methods, seen: Set<number>): Assertion[] {
   const all = methods.get(call.name)!;
   const sameCount = all.filter((m) => named(m.childForFieldName('parameters')).length === call.args.length);
   return (sameCount.length > 0 ? sameCount : all)
     .map((m) => (seen.has(m.id) ? [] : assertionsIn(m.childForFieldName('body') ?? m, methods, new Set([...seen, m.id]))))
-    .reduce((least, found) => (found.length < least.length ? found : least));
+    .reduce((least, found) => (found.length < least.length ? found : least))
+    .map((a) => ({ ...a, helper: call.name }));
 }
 
 function fluent(first: Call, later: Call[]): Assertion[] {
   const actual = first.args[0];
   if (isLiteral(actual)) return [];
   return later
-    .filter((c) => !MODIFIER.test(c.name))
+    .filter((c) => !MODIFIER.test(c.name) && !(EQUALS.test(c.name) && comparesItself(flat(actual), flat(c.args[0]))))
     .map((c) => {
       const expected = c.args.map(flat).join(', ');
-      return { subject: flat(actual), matcher: c.name, expected, strength: strengthOf(c.name, expected, actual) };
+      return { subject: flat(actual), matcher: c.name, expected, strength: strengthOf(c.name, expected, actual), ...valuesOf(c) };
     });
+}
+
+/** containsExactly(1, 2) や isEqualTo(List.of(1, 2)) は、並べた値のそれぞれと、ほかの値がないことを確かめている。 */
+function valuesOf({ name, args }: Call): Pick<Assertion, 'values'> {
+  const [only] = args;
+  const isList = args.length === 1 && only?.type === 'method_invocation' && /^(List|Set)\.of$/.test(`${flat(only.childForFieldName('object'))}.${only.childForFieldName('name')!.text}`);
+  const values = isList ? named(only.childForFieldName('arguments')).length : /^contains(Exactly|Only)/.test(name) ? args.length : 0;
+  return values > 1 ? { values: values + 1 } : {};
 }
 
 function single(call: Call, whole: Node): Assertion[] {
@@ -169,10 +228,13 @@ function single(call: Call, whole: Node): Assertion[] {
   const compares = /^assert(Not)?(Equals|Same|\w*Equals|LinesMatch|InstanceOf)$/.test(call.name);
   const [subject, expected] = compares ? [b, a] : [a, undefined];
   if (isLiteral(subject) && (!compares || isLiteral(expected))) return [];
+  if (/^assert(Equals|Same)$/.test(call.name) && comparesItself(flat(subject), flat(expected))) return [];
   return [{ subject: flat(subject), matcher: call.name, expected: flat(expected), strength: strengthOf(call.name, flat(expected), undefined) }];
 }
 
 function strengthOf(matcher: string, expected: string, actual: Node | undefined): Strength {
+  // 例外の種類を絞っていれば、「何かが起きた」より強い
+  if (INSTANCE.test(matcher)) return EXCEPTION.test(expected) && !BROAD_EXCEPTION.test(expected) ? 1 : 0;
   if (WEAK.test(matcher)) return 0;
   return PARTIAL.test(matcher) || LOOSE_VALUE.test(expected) || BROAD_EXCEPTION.test(expected) || isLooseCondition(actual) ? 1 : 2;
 }

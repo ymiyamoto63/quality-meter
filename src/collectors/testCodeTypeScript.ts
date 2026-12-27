@@ -1,5 +1,7 @@
 import type { Node } from 'web-tree-sitter';
-import { flat, isLiteral, isLooseCondition, lineOf, named, type Assertion, type Strength, type TestCase, type TestFile } from './testCode.js';
+import {
+  comparesItself, conditionally, contains, flat, inSequence, isLiteral, isLooseCondition, lineOf, named, type Assertion, type Strength, type TestCase, type TestFile,
+} from './testCode.js';
 
 const TEST = new Set(['test', 'it', 'xit', 'xtest', 'fit']);
 const GROUP = new Set(['describe', 'suite', 'xdescribe', 'fdescribe']);
@@ -14,13 +16,16 @@ const LOOSE_VALUE = /\bexpect\.(any|anything|objectContaining|arrayContaining|st
 const FUNCTION = new Set(['arrow_function', 'function_expression', 'function']);
 
 type Functions = Map<string, Node>;
-interface Definition { group: boolean; title: string; body?: Node; markers: string[]; cases?: number }
+/** ファイルの中の、配列を持つ定数。 */
+type Tables = Map<string, Node>;
+interface Definition { group: boolean; title: string; body?: Node; markers: string[]; cases?: TestCase['cases'] }
 
 export function readTypeScript(root: Node): Omit<TestFile, 'broken'> {
   const functions = localFunctions(root);
+  const tables = localTables(root);
   const tests: TestCase[] = [];
   const visit = (node: Node, names: string[], outer: string[], shared: Assertion[]): void => {
-    const def = definition(node);
+    const def = definition(node, tables);
     if (!def) {
       for (const child of named(node)) visit(child, names, outer, shared);
       return;
@@ -72,7 +77,7 @@ function unfold(callee: Node | null): { root: string; members: string[]; inner: 
   return { root: node?.type === 'identifier' ? node.text : '', members, inner };
 }
 
-function definition(node: Node): Definition | undefined {
+function definition(node: Node, tables: Tables = new Map()): Definition | undefined {
   if (node.type !== 'call_expression') return undefined;
   const { root, members, inner } = unfold(node.childForFieldName('function'));
   if (!TEST.has(root) && !GROUP.has(root)) return undefined;
@@ -101,15 +106,31 @@ function definition(node: Node): Definition | undefined {
     title: title.type === 'string' ? title.text.slice(1, -1) : flat(title),
     body,
     markers,
-    cases: countCases(args(table)[0]),
+    cases: table && casesOf(args(table)[0], tables),
   };
 }
 
-function countCases(table: Node | undefined): number | undefined {
-  if (table?.type === 'array') return named(table).some((n) => n.type === 'spread_element') ? undefined : named(table).length;
+function casesOf(source: Node | undefined, tables: Tables): TestCase['cases'] {
+  const table = source?.type === 'identifier' ? tables.get(source.text) : withoutType(source);
+  if (table?.type === 'array') return named(table).some((n) => n.type === 'spread_element') ? 'unknown' : named(table).map(flat);
   // 1 行目は見出し
-  if (table?.type === 'template_string') return table.text.split('\n').filter((l) => /\$\{/.test(l)).length;
-  return undefined;
+  if (table?.type === 'template_string') return table.text.split('\n').filter((l) => /\$\{/.test(l)).map((l) => l.trim());
+  return 'unknown';
+}
+
+/** as const や satisfies を外す。 */
+function withoutType(node: Node | null | undefined): Node | undefined {
+  return node && /^(as|satisfies)_expression$/.test(node.type) ? withoutType(named(node)[0]) : node ?? undefined;
+}
+
+function localTables(root: Node): Tables {
+  const tables: Tables = new Map();
+  for (const node of root.descendantsOfType('variable_declarator')) {
+    const value = withoutType(node?.childForFieldName('value'));
+    const name = node?.childForFieldName('name')?.text;
+    if (name && value?.type === 'array') tables.set(name, value);
+  }
+  return tables;
 }
 
 /** テストや describe の中に書かれた test.skip(条件, 理由) や ctx.skip()。内側のテストのものは含めない。 */
@@ -156,11 +177,26 @@ function localFunctions(root: Node): Functions {
 }
 
 function assertionsIn(node: Node, functions: Functions, seen: Set<string>): Assertion[] {
+  const read = (n: Node) => assertionsIn(n, functions, seen);
+  if (node.type === 'statement_block') return inSequence(named(node), read);
+  if (node.type === 'if_statement' || node.type === 'ternary_expression') {
+    const condition = node.childForFieldName('condition');
+    return named(node).flatMap((n) => (n.id === condition?.id ? read(n) : conditionally(read(n))));
+  }
+  if (node.type === 'switch_body') return conditionally(named(node).flatMap(read));
+  if (node.type === 'try_statement') {
+    const body = node.childForFieldName('body');
+    const handler = node.childForFieldName('handler');
+    // 検証の失敗を受け取って、そのまま続ける catch
+    if (handler && !contains(handler, 'throw_statement') && read(handler).length === 0) {
+      return named(node).filter((n) => n.id !== body?.id).flatMap(read);
+    }
+  }
   // it('名前', check) のように、関数を名前で渡した場合
   const helper = node.type === 'identifier' ? node.text : node.type === 'call_expression' ? flat(node.childForFieldName('function')) : '';
   const own: Assertion[] = [];
   if (functions.has(helper) && !seen.has(helper) && (node.type === 'call_expression' || node.parent?.type === 'arguments')) {
-    own.push(...assertionsIn(functions.get(helper)!, functions, new Set([...seen, helper])));
+    own.push(...assertionsIn(functions.get(helper)!, functions, new Set([...seen, helper])).map((a) => ({ ...a, helper })));
     if (node.type === 'identifier') return own;
   }
   const chain = expectChain(node);
@@ -200,10 +236,17 @@ function expectChain(node: Node): { assertion: Assertion[]; rest: Node[] } | und
   const matcher = members.at(-1)!;
   const negated = members.includes('not');
   const expected = callArgs.map(flat).join(', ');
+  if (!negated && /^to(Be|Equal|StrictEqual)$/.test(matcher) && comparesItself(flat(actual), expected)) return { assertion: [], rest };
   return {
-    assertion: [{ subject: flat(actual), matcher: `${negated ? 'not.' : ''}${matcher}`, expected, strength: strengthOf(matcher, negated, expected, actual) }],
+    assertion: [{ subject: flat(actual), matcher: `${negated ? 'not.' : ''}${matcher}`, expected, strength: strengthOf(matcher, negated, expected, actual), ...valuesOf(callArgs) }],
     rest,
   };
+}
+
+/** toEqual([1, 2]) や toEqual({ a: 1, b: 2 }) は、並べた値の数だけ確かめている。 */
+function valuesOf([expected]: Node[]): Pick<Assertion, 'values'> {
+  const values = expected && /^(array|object)$/.test(expected.type) ? named(expected).length : 1;
+  return values > 1 ? { values } : {};
 }
 
 function strengthOf(matcher: string, negated: boolean, expected: string, actual: Node | undefined): Strength {
