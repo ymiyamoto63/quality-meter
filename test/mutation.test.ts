@@ -59,7 +59,8 @@ projects:
   api:
     root: api
     coverage: { format: jacoco-xml, path: out/j.xml }
-    mutation: { format: pit-xml, path: out/m.xml }
+    mutation: { format: pit-xml, path: "out/*/m.xml" }
+    critical: ["src/main/java/app/A.java"]
 gates:
   branchCoverage: { min: 0 }
   mutationScore: { min: 50, criticalMin: 90 }
@@ -67,7 +68,7 @@ gates:
     write('web/src/a.ts', 'old();\nkeep();\n');
     write('web/src/price.ts', 'old();\n');
     write(JAVA, 'class A {}\n');
-    write('quality-meter-exceptions.yml', 'version: 1\nexceptions:\n  - { gate: mutationScore, project: web, rule: M, file: web/src/a.ts, target: "same(); → x", reason: 意味が変わらない, expires: 2026-12-31 }\n');
+    write('quality-meter-exceptions.yml', 'version: 1\nexceptions:\n  - { gate: mutationScore, project: web, rule: M, file: web/src/a.ts, target: "same(); → x", reason: 意味が変わらない, expires: 2026-12-31, approvedBy: owner, approved: 2026-12-01 }\n');
     git('add', '.');
     git('commit', '-qm', 'base');
     git('switch', '-qc', 'work');
@@ -106,13 +107,33 @@ gates:
     expect(gate()).toMatchObject({ status: 'not_measured', reason: expect.stringContaining('古い') });
   });
   test('Java は、変異の候補があるはずのクラスだけを測定漏れとする', () => {
-    write('api/out/m.xml', '');
+    write('api/out/0/m.xml', '');
     write(JAVA, 'interface A { int a(); }\n');
-    write('api/out/m.xml', '<mutations/>');
+    write('api/out/0/m.xml', '<mutations/>');
     expect(gate('api').status).toBe('not_applicable');
     write(JAVA, 'class A { int a() { return b + 1; } }\n');
-    write('api/out/m.xml', '<mutations/>');
+    write('api/out/0/m.xml', '<mutations/>');
     expect(gate('api')).toMatchObject({ status: 'not_measured', findings: [{ file: JAVA }] });
+  });
+  test('分けて実行した結果をまとめ、重なったファイルの変異は二重に数えない', () => {
+    write(JAVA, 'class A { int a() { return b + 1; } }\n');
+    const text = pit([1, 'KILLED'], [1, 'SURVIVED']);
+    write('api/out/0/m.xml', text);
+    write('api/out/1/m.xml', text);
+    expect(gate('api')).toMatchObject({ status: 'fail', total: 2, covered: 1 });
+  });
+  test('毎回は実行しない設定なら、レポートがないときに判定せず、重要ロジックの変更だけを知らせる', () => {
+    git('switch', '-q', 'main');
+    execFileSync('sed', ['-i', 's/criticalMin: 90 }/criticalMin: 90, required: false }/', path.join(repo, 'quality-meter.yml')]);
+    git('commit', '-qam', 'optional');
+    git('switch', '-q', 'work');
+    git('merge', '-q', 'main');
+    write('web/src/a.ts', 'changed();\nkeep();\n');
+    write(JAVA, 'class A { int a() { return b + 1; } }\n');
+    expect(gate()).toMatchObject({ status: 'not_applicable', reason: expect.stringContaining('実行していない') });
+    expect(check(repo, 'main', '2026-12-26').warnings).toEqual([expect.stringMatching(`重要ロジック.*${JAVA}`)]);
+    write('api/out/0/m.xml', '<mutations/>');
+    expect(gate('api').status).toBe('not_measured');
   });
   test('変更したソースだけを、各ツールに渡す形で出す', () => {
     write('web/src/a.ts', 'changed();\n');

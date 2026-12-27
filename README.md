@@ -82,6 +82,8 @@ coverage:
 - `critical` に書いた重要ロジックは、別に計算して高い基準(`criticalMin`)で判定します。重要ロジックは人が指定します。
 - コンパイルできない変異は数えません。意味が変わらない変異は、例外に理由を書いて分母から外せます。
 - 変更したソースが対象に入っていなければ、測定不能とします。
+- 分けて実行した結果は、`path` に `*` を使ってまとめて読めます。
+- 毎回は実行しないアプリでは、`gates.mutationScore` に `required: false` を書きます。レポートが 1 つもなければ判定せず、`critical` のファイルを変えたときだけ、実行していないことを知らせます。
 
 時間がかかるため、変更したソースに絞って実行します。何も出力されなければ、実行は不要です。
 
@@ -241,9 +243,9 @@ JBMC はコンパイル済みのクラスを読むため、Java 25 のコード�
 
 ## 例外
 
-正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
+正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。承認した人と日付(`approvedBy` と `approved`)がない例外は、申請中とみなして使いません。不合格の結果には、そのまま写せる書き出しが付きます。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
 
-仕様書と、設定、記録、例外、重要ロジックの 4 ファイルは、CODEOWNERS で人の承認を必須にしてください。
+仕様書と、設定、記録、例外、重要ロジックの 4 ファイルは、CODEOWNERS で人の承認を必須にしてください。AI と人が同じ GitHub アカウントを使う場合は、GitHub の上では人の承認を区別できません。AI には、人が承認を伝えたときだけ `approvedBy` と `approved` を書かせます。
 
 ## 対象アプリ側の準備
 

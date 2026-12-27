@@ -2,18 +2,23 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { parse, stringify } from 'yaml';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { BASELINE_FILE, formatBaseline } from '../src/baseline.js';
 import { check, collectBaseline } from '../src/check.js';
 import { EXCEPTIONS_FILE, parseExceptions } from '../src/exceptions.js';
+import { toMarkdown } from '../src/report.js';
 
 const T = 'src/test/java/app/ATest.java';
-const exception = (more = '') =>
+const APPROVED = ', approvedBy: owner, approved: 2026-12-01';
+const exception = (more = APPROVED) =>
   `version: 1\nexceptions:\n  - { gate: testWeakening, project: p, rule: testRemoved, file: ${T}, target: ATest > a, reason: 機能の廃止, expires: 2026-12-31${more} }\n`;
 
 test('書き間違えた例外を、黙って無視しない', () => {
   expect(() => parseExceptions(exception(', targets: x'))).toThrow('targets');
   expect(() => parseExceptions(exception().replace('2026-12-31', '2026-02-30'))).toThrow('expires');
+  expect(() => parseExceptions(exception(', approved: 2026-12-01'))).toThrow('両方');
+  expect(() => parseExceptions(exception(', approvedBy: owner, approved: yesterday'))).toThrow('approved');
   expect(() => parseExceptions(exception().replace('reason: 機能の廃止, ', ''))).toThrow('reason');
 });
 
@@ -86,6 +91,30 @@ gates:
     write(T, testClass('b'));
     expect(gate('testWeakening', '2026-12-31')).toMatchObject({ status: 'pass', value: 0, exempted: [{ target: 'ATest > a' }] });
     expect(gate('testWeakening', '2027-01-01').status).toBe('fail');
+  });
+  test('承認の記録がない例外は効かず、そのことを知らせる', () => {
+    write(EXCEPTIONS_FILE, exception(''));
+    commit();
+    branch();
+    write(T, testClass('b'));
+    const result = check(repo, 'main', '2026-12-26');
+    expect(result.gates.find((g) => g.id === 'testWeakening')!.status).toBe('fail');
+    expect(result.warnings).toEqual([expect.stringContaining('承認の記録がない例外')]);
+  });
+  test('不合格の指摘から、例外の書き出しを作る', () => {
+    branch();
+    write(T, testClass('b'));
+    const markdown = toMarkdown(check(repo, 'main', '2026-12-26'));
+    const [entry] = parse(/```yaml\n([\s\S]*?)\n```/.exec(markdown)![1]!) as object[];
+    write(EXCEPTIONS_FILE, stringify({ version: 1, exceptions: [{ ...entry, reason: '廃止', expires: '2026-12-31', approvedBy: 'owner', approved: '2026-12-01' }] }));
+    git('stash', '-qu');
+    git('switch', '-q', 'main');
+    git('checkout', '-q', 'stash@{0}^3', '--', EXCEPTIONS_FILE);
+    commit();
+    git('switch', '-qC', 'work');
+    write(T, testClass('b'));
+    expect(gate('testWeakening')).toMatchObject({ status: 'pass', exempted: [{ message: expect.stringContaining('owner が 2026-12-01 に承認') }] });
+    expect(toMarkdown(check(repo, 'main', '2026-12-26'))).not.toContain('```yaml');
   });
   test('例外は、書かれた対象のほかには効かない', () => {
     write(EXCEPTIONS_FILE, exception());
