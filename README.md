@@ -243,7 +243,7 @@ JBMC はコンパイル済みのクラスを読むため、Java 25 のコード�
 
 ## 例外
 
-正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。承認した人と日付(`approvedBy` と `approved`)がない例外は、申請中とみなして使いません。不合格の結果には、そのまま写せる書き出しが付きます。例外は本体の変更より先に、単独で取り込みます。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
+正当な理由があるものは、対象アプリの `quality-meter-exceptions.yml` に、対象、理由、期限を書いて通します。承認した人と日付(`approvedBy` と `approved`)がない例外は、申請中とみなして使いません。不合格の結果には、そのまま写せる書き出しが付きます。例外は本体の変更より先に、単独で取り込みます。テスト弱体化とミューテーションスコアの例外は、本体の変更の中で消します。判定には変更前の版を使うため、消しても効きます。残すと、期限まで同じ対象の別の変更も通るためです。期限を過ぎると効きません。書き方は [examples/sample-app/quality-meter-exceptions.yml](examples/sample-app/quality-meter-exceptions.yml) にあります。ブランチカバレッジには例外を使えません。
 
 仕様書と、設定、記録、例外、重要ロジックの 4 ファイルは、CODEOWNERS で人の承認を必須にしてください。AI と人が同じ GitHub アカウントを使う場合は、GitHub の上では人の承認を区別できません。AI には、人が承認を伝えたときだけ `approvedBy` と `approved` を書かせます。
 
