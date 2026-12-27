@@ -20,11 +20,11 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-const source = (map: object | undefined) =>
-  writeFileSync(path.join(raw, 's.js'), CODE + (map ? `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}` : ''));
-const record = (name: string, count: number, url = 'http://localhost:5173/src/a.ts?t=1') =>
+const source = (map: object | undefined, file = 's.js') =>
+  writeFileSync(path.join(raw, file), CODE + (map ? `//# sourceMappingURL=data:application/json;base64,${Buffer.from(JSON.stringify(map)).toString('base64')}` : ''));
+const record = (name: string, count: number, url = 'http://localhost:5173/src/a.ts?t=1', file = 's.js') =>
   writeFileSync(path.join(raw, name), JSON.stringify([{
-    url, source: 's.js',
+    url, source: file,
     functions: [
       { functionName: '', isBlockCoverage: true, ranges: [{ startOffset: 0, endOffset: CODE.length, count: 1 }] },
       { functionName: 'f', isBlockCoverage: true, ranges: [{ startOffset: START, endOffset: END, count }] },
@@ -32,7 +32,7 @@ const record = (name: string, count: number, url = 'http://localhost:5173/src/a.
   }]));
 const counts = async () => {
   const { report } = await readBrowserCoverage(raw, root);
-  const file = report[path.join(root, 'src/a.ts')] as unknown as { f: Record<string, number> };
+  const file = report[path.join(root, 'src/a.ts')] as { f: Record<string, number> };
   return Object.values(file.f);
 };
 
@@ -42,6 +42,15 @@ test('複数のページの記録を足し、ソースの場所に対応付け�
   record('2.json', 2);
   record('3.json', 3);
   expect(await counts()).toEqual([5]);
+});
+
+test('同じソースから作られた別の JavaScript の記録も足す', async () => {
+  source(MAP);
+  source(MAP, 't.js');
+  record('1.json', 0);
+  record('2.json', 2, 'http://localhost:5173/src/a.ts?t=2', 't.js');
+  record('3.json', 0, 'http://localhost:5173/src/a.ts?t=1');
+  expect(await counts()).toEqual([2]);
 });
 
 test('まとめたビルドの記録は、ソースマップのパスから探す', async () => {

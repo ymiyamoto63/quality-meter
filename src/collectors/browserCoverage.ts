@@ -9,7 +9,16 @@ import { UsageError } from '../types.js';
 /** ブラウザーが 1 つのページで実行した JavaScript。Playwright の page.coverage が返す形のうち、source だけをファイル名に替えたもの。 */
 interface Recorded { url: string; source: string; functions: ScriptCov['functions'] }
 
-interface FileCoverage { path: string; [key: string]: unknown }
+interface Location { start: { line: number; column: number } }
+interface FileCoverage {
+  path: string;
+  branchMap: Record<string, { type: string; loc: Location }>;
+  b: Record<string, number[]>;
+  statementMap: Record<string, Location>;
+  s: Record<string, number>;
+  fnMap: Record<string, { loc: Location }>;
+  f: Record<string, number>;
+}
 
 interface Browsed {
   /** Vitest の coverage-final.json と同じ形。 */
@@ -52,10 +61,27 @@ export async function readBrowserCoverage(directory: string, root: string): Prom
       coverage: { url: `file://${path.join(root, source)}`, functions },
     });
     for (const [file, coverage] of Object.entries(converted)) {
-      if (existsSync(file) && !file.includes('/node_modules/')) report[file] = coverage as unknown as FileCoverage;
+      if (!existsSync(file) || file.includes('/node_modules/')) continue;
+      const found = coverage as unknown as FileCoverage;
+      if (report[file]) add(report[file], found);
+      else report[file] = found;
     }
   }
   return { report, recordedAt: new Date(Math.min(...records.map((r) => statSync(r).mtimeMs))) };
+}
+
+/** 開発用のサーバーは、同じソースを、読み込む先の URL だけが違う別の JavaScript として返すことがある。位置で対応付けて足す。 */
+function add(total: FileCoverage, more: FileCoverage): void {
+  const at = ({ start }: Location) => `${start.line}:${start.column}`;
+  const branches = new Map(Object.entries(more.branchMap).map(([id, b]) => [`${b.type} ${at(b.loc)}`, more.b[id]!]));
+  for (const [id, b] of Object.entries(total.branchMap)) {
+    const counts = branches.get(`${b.type} ${at(b.loc)}`);
+    total.b[id] = total.b[id]!.map((n, i) => n + (counts?.[i] ?? 0));
+  }
+  const statements = new Map(Object.entries(more.statementMap).map(([id, s]) => [at(s), more.s[id]!]));
+  for (const [id, s] of Object.entries(total.statementMap)) total.s[id]! += statements.get(at(s)) ?? 0;
+  const functions = new Map(Object.entries(more.fnMap).map(([id, f]) => [at(f.loc), more.f[id]!]));
+  for (const [id, f] of Object.entries(total.fnMap)) total.f[id]! += functions.get(at(f.loc)) ?? 0;
 }
 
 /** ソースマップのパスは、ビルドの出力先から見た相対パスになる。出力先がどこでも読めるよう、前から削って、あるファイルを探す。 */
