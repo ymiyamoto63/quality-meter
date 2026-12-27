@@ -91,6 +91,11 @@ gates:
     write(T, testClass('b'));
     expect(gate('testWeakening', '2026-12-31')).toMatchObject({ status: 'pass', value: 0, exempted: [{ target: 'ATest > a' }] });
     expect(gate('testWeakening', '2027-01-01').status).toBe('fail');
+    const warnings = () => check(repo, 'main', '2026-12-26').warnings;
+    expect(warnings()).toEqual([expect.stringContaining('この変更で使った例外が残っています')]);
+    write(EXCEPTIONS_FILE, 'version: 1\nexceptions: []\n');
+    expect(gate('testWeakening')).toMatchObject({ status: 'pass', exempted: [{ target: 'ATest > a' }] });
+    expect(warnings().join()).not.toContain('残っています');
   });
   test('承認の記録がない例外は効かず、そのことを知らせる', () => {
     write(EXCEPTIONS_FILE, exception(''));

@@ -15,6 +15,7 @@ import {
   conclude, fromAbsolute, guard, isInside, localDate, matcher, newestChange, NotMeasured, originalPath, prepare, readReport, squash,
   testMatcher, touchedIn, type Context,
 } from './context.js';
+import { EXCEPTIONS_FILE, exemptWith, parseExceptions } from './exceptions.js';
 import { judgeBranchCoverage } from './gates/branchCoverage.js';
 import { judgeMutationScore } from './gates/mutationScore.js';
 import { judgeNewIssues, toBaseline, type Issue } from './gates/newIssues.js';
@@ -53,6 +54,7 @@ export function check(cwd: string, baseRef: string, today = localDate()): CheckR
       : []),
   ]);
   if (config.requirements) gates.push(guard('specification', WHOLE, 0, () => measureSpecification(context)));
+  warnUsedExceptions(context, gates);
   return conclude(context, configSource, gates);
 }
 
@@ -372,6 +374,19 @@ function mustBeReported(file: string, text: string): boolean {
 
 function withoutComments(text: string): string {
   return text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+}
+
+/** テスト弱体化とミューテーションスコアの例外は、1 回の変更で役目を終える。残すと、期限まで同じ対象の別の変更も通してしまう。 */
+function warnUsedExceptions({ root, warnings }: Context, gates: GateResult[]): void {
+  const file = path.join(root, EXCEPTIONS_FILE);
+  if (!existsSync(file)) return;
+  const remaining = exemptWith(parseExceptions(readFileSync(file, 'utf8')));
+  const used = gates
+    .filter((g) => g.id === 'testWeakening' || g.id === 'mutationScore')
+    .flatMap((g) => (g.exempted ?? []).filter((f) => remaining(g.id, g.project, f)).map((f) => f.target ?? f.file));
+  if (used.length > 0) {
+    warnings.push(`この変更で使った例外が残っています。この変更の中で ${EXCEPTIONS_FILE} から消してください(判定には変更前の版を使います): ${[...new Set(used)].join(', ')}`);
+  }
 }
 
 function warnUnowned({ config, changes, excluded }: Context, warnings: string[]): void {
