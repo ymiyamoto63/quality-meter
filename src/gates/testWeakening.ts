@@ -17,8 +17,8 @@ export interface Snapshot {
 /** これより似ていなければ、名前の変わった同じテストとはみなさない。 */
 const SIMILAR = 0.6;
 /** 検証の移り先とみなすのに必要な、元のテストの本文と検証のうち、移り先にも現れる語の割合。 */
-const HOLDS_BODY = 0.5;
-const HOLDS_ASSERTIONS = 0.8;
+const HOLDS_BODY = 0.7;
+const HOLDS_ASSERTION = 0.8;
 /** jqwik が、指定のないときに試す数。 */
 const DEFAULT_TRIES = 1000;
 
@@ -36,7 +36,7 @@ export function judgeTestWeakening(
 
   const moved = rearrangement(pairs, added);
   for (const test of removed) {
-    const to = moved(test, { assertions: test.assertions, amount: size(test) });
+    const to = moved(test, { assertions: test.assertions, times: repeats(test) });
     if (to) notices.push(rearranged(test.name, to));
     else detected.push({ file: test.file, line: test.line, rule: 'testRemoved', target: test.name, message: `テストがなくなりました: ${test.name}(行番号は変更前)` });
   }
@@ -115,47 +115,72 @@ function weight(assertions: Assertion[]): number {
   return assertions.reduce((sum, a) => sum + (a.strength === 2 ? (a.values ?? 1) : 1), 0);
 }
 
-function size(test: TestCase): number {
-  return weight(test.assertions) * repeats(test);
+function count(test: TestCase): number {
+  return test.assertions.length * repeats(test);
 }
 
 interface Lost {
   assertions: Assertion[];
   /** なくなった入力。 */
   cases?: string[];
-  amount: number;
+  /** それぞれの検証を、入力を変えて繰り返していた回数。 */
+  times: number;
 }
 type Moved = (test: Located, lost: Lost) => Located[] | undefined;
 
-/** なくなった検証の移り先を、検証が増えたテストの中から探す。同じ増加分を、二度は数えない。 */
+/**
+ * なくなった検証の移り先を、ほかのテストに増えた検証の中から探す。
+ * 1 つでも移り先がなければ、移したとはみなさない。同じ移り先は、入力の数を超えて使わない。
+ */
 function rearrangement(pairs: [Located, Located][], added: Located[]): Moved {
-  const gains = [
-    ...added.map((test) => ({ test, left: size(test) })),
-    ...pairs.map(([old, now]) => ({ test: now, left: size(now) - size(old) })),
-  ].filter((g) => g.left > 0 && g.test.markers.length === 0);
+  const gains = [...added.map((now) => [undefined, now] as const), ...pairs].flatMap(([old, now]) => {
+    // 書き換えただけの検証を、増えた検証と取り違えない
+    const room = count(now) - (old ? count(old) : 0);
+    if (now.markers.length > 0 || room <= 0) return [];
+    // 入力を増やしただけなら、同じ検証が繰り返される回数が増える
+    const more = old ? repeats(now) - repeats(old) : 0;
+    const rows = Array.isArray(now.cases) ? now.cases.flatMap(words) : [];
+    const gained = subtract(now.assertions, old?.assertions.map(identity) ?? [], identity);
+    return now.assertions.flatMap((a) => {
+      const left = gained.includes(a) ? repeats(now) : more;
+      return left > 0 ? [{ test: now, room, left, words: new Set([...wordsOf(a), ...rows]) }] : [];
+    });
+  });
 
-  return (test, { assertions, cases = [], amount }) => {
-    const wanted = [...assertions.flatMap((a) => words(`${a.subject} ${a.matcher} ${a.expected}`)), ...cases.flatMap(words)];
-    if (wanted.length === 0) return undefined;
-    const targets = gains.filter((g) => g.left > 0 && g.test.name !== test.name && contained(words(test.body), holds(g.test)) >= HOLDS_BODY);
-    // 複数のテストに分けた場合があるため、移り先を合わせて比べる
-    if (contained(wanted, new Set(targets.flatMap((g) => [...holds(g.test)]))) < HOLDS_ASSERTIONS) return undefined;
-    if (targets.reduce((sum, g) => sum + g.left, 0) < amount) return undefined;
-    let rest = amount;
-    const used: Located[] = [];
-    for (const target of targets) {
-      if (rest <= 0) break;
-      const taken = Math.min(rest, target.left);
-      target.left -= taken;
-      rest -= taken;
-      used.push(target.test);
+  /** 移り先として使った数。 */
+  const spent = new Map<Located, number>();
+
+  return (test, { assertions, cases = [], times }) => {
+    const wanted = [
+      ...assertions.flatMap((a) => Array.from({ length: times }, () => wordsOf(a))),
+      ...cases.flatMap((c) => Array.from({ length: Math.max(1, test.assertions.length) }, () => words(c))),
+    ];
+    const used = new Map<(typeof gains)[number], number>();
+    const taken = (target: Located) => [...used].reduce((sum, [g, n]) => sum + (g.test === target ? n : 0), spent.get(target) ?? 0);
+    for (const one of wanted) {
+      const best = gains
+        .filter((g) => g.test.name !== test.name && g.left > (used.get(g) ?? 0) && taken(g.test) < g.room)
+        .map((g) => ({ g, score: contained(one, g.words) }))
+        .sort((a, b) => b.score - a.score)[0];
+      if (!best || best.score < HOLDS_ASSERTION) return undefined;
+      used.set(best.g, (used.get(best.g) ?? 0) + 1);
     }
-    return used;
+    const targets = [...new Set([...used.keys()].map((g) => g.test))];
+    // 準備や操作も、複数の移り先を合わせれば残っているはず
+    const kept = new Set(targets.flatMap((t) => [...holds(t)]));
+    if (wanted.length === 0 || contained(words(test.body), kept) < HOLDS_BODY) return undefined;
+    for (const target of targets) spent.set(target, taken(target));
+    for (const [g, n] of used) g.left -= n;
+    return targets;
   };
 }
 
+function wordsOf({ subject, matcher, expected }: Assertion): string[] {
+  return words(`${subject} ${matcher} ${expected}`);
+}
+
 function holds(test: TestCase): Set<string> {
-  return new Set([test.body, ...test.assertions.map((a) => `${a.subject} ${a.matcher} ${a.expected}`), ...(Array.isArray(test.cases) ? test.cases : [])].flatMap(words));
+  return new Set([test.body, ...(Array.isArray(test.cases) ? test.cases : [])].flatMap(words).concat(test.assertions.flatMap(wordsOf)));
 }
 
 function contained(wanted: string[], held: Set<string>): number {
@@ -183,8 +208,8 @@ function compare(old: Located, now: Located, moved: Moved, detected: Finding[], 
   if (lost > 0) {
     const gone = subtract(old.assertions, now.assertions.map(identity), identity);
     const merged = weight(now.assertions) * nowTimes + toShared >= weight(old.assertions) * oldTimes
-      && contained(gone.flatMap((a) => words(`${a.subject} ${a.expected}`)), holds(now)) >= HOLDS_ASSERTIONS;
-    const to = merged ? undefined : moved(old, { assertions: gone, amount: lost });
+      && gone.every((a) => contained(words(`${a.subject} ${a.expected}`), holds(now)) >= HOLDS_ASSERTION);
+    const to = merged ? undefined : moved(old, { assertions: gone, times: oldTimes });
     if (merged) notices.push({ ...place, message: `検証を 1 つにまとめたとみなしました(検証は ${oldCount} 件から ${nowCount} 件): ${now.name}` });
     else if (to) notices.push(rearranged(now.name, to));
     else detected.push({ ...place, rule: 'assertionRemoved', message: `検証が ${oldCount} 件から ${nowCount} 件に減りました: ${now.name}` });
@@ -217,7 +242,7 @@ function compareCases(old: Located, now: Located, moved: Moved, detected: Findin
   const fresh = subtract(now.cases, old.cases, (c) => c);
   const lost = old.cases.length - now.cases.length;
   if (lost > 0) {
-    const to = moved(old, { assertions: [], cases: gone, amount: lost * weight(old.assertions) });
+    const to = moved(old, { assertions: [], cases: gone, times: 1 });
     if (to) notices.push(rearranged(now.name, to));
     else detected.push({ ...place, rule: 'caseRemoved', message: `テストの入力が ${old.cases.length} 件から ${now.cases.length} 件に減りました: ${now.name}` });
     return;

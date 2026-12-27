@@ -54,6 +54,7 @@ describe('TypeScript', () => {
     ['検証より前の return', t('expect(a).toBe(1);'), t('return; expect(a).toBe(1);'), ['assertionRemoved']],
     ['検証の失敗の握りつぶし', t('expect(a).toBe(1);'), t('try { expect(a).toBe(1); } catch { log(); }'), ['assertionRemoved']],
     ['削除したテストと似た、別の検証の追加', `${t('open(page); expect(total(1)).toBe(3);')} test('u', () => { open(page); expect(name(4)).toBe('x'); });`, t("open(page); expect(total(1)).toBe(3); expect(total(2)).toBe(5);"), ['testRemoved']],
+    ['別のテストで書き換えただけの検証を、移り先とみなさない', "test('t', () => { save(); expect(page.status()).toBe('ok'); expect(a).toBe(1); }); test('u', () => { save(); expect(page.status()).toBe('ok'); });", "test('t', () => { save(); expect(a).toBe(1); }); test('u', () => { save(); expect(form.page.status()).toBe('ok'); });", ['assertionRemoved']],
     ['一部だけのパラメーター化', `${t('expect(f(1)).toBe(2);')} test('u', () => { expect(f(3)).toBe(6); }); test('v', () => { expect(f(5)).toBe(9); });`, "test.each([[1, 2], [3, 6]])('t %i', (n, e) => { expect(f(n)).toBe(e); });", ['testRemoved']],
   ])('検知する: %s', (_, before, after, expected) => expect(ts(before, after)).toEqual(expected));
 
