@@ -17,26 +17,199 @@ AI がコーディングする前提で、変更ごとに品質を測り、合�
 
 ## 使い方
 
-Node.js 22 以上が必要です。
+はじめての人は、1 から順に進めてください。各判定の細かい規則は、後ろの[詳細](#判定の規則)にあります。
+
+1. [インストールする](#1-インストールする)
+2. [サンプルアプリで試す](#2-サンプルアプリで試す)
+3. [自分のアプリに入れる](#3-自分のアプリに入れる)
+4. [pull request ごとに動かす](#4-pull-request-ごとに動かす)
+5. [結果を読んで直す](#5-結果を読んで直す)
+6. [判定を増やす](#6-判定を増やす)
+
+### 1. インストールする
+
+Node.js 22 以上と Git が必要です。npm には公開していないため、リポジトリを取得してビルドします。
 
 ```bash
-npm ci && npm run build
+git clone --branch v0.1.0 https://github.com/ymiyamoto63/quality-meter.git ~/quality-meter
+cd ~/quality-meter && npm ci && npm run build
 
-# 対象アプリのリポジトリで、テストを実行してレポートを出してから
-node <quality-meter の場所>/dist/cli.js check --base origin/main --json result.json
-
-# 全 E2E テストを実行してから。時間がかかるため、夜間やリリース前に使う
-node <quality-meter の場所>/dist/cli.js requirements --base origin/main
+# この後の例で使う短い名前。続けて使うなら ~/.bashrc などに書く
+qm() { node ~/quality-meter/dist/cli.js "$@"; }
+qm --help
 ```
 
+GitHub Actions だけで使うなら、手元へのインストールは要りません。
+
+### 2. サンプルアプリで試す
+
+付属のアプリに、テストのない関数を足して判定します。
+
+```bash
+# サンプルを、独立したリポジトリとして用意する
+cp -r ~/quality-meter/examples/sample-app ~/qm-sample && cd ~/qm-sample
+printf 'node_modules/\ncoverage/\nreports/\ntarget/\n' > .gitignore
+git init -b main && git add -A && git commit -m base
+
+# テストのない関数を足す
+git switch -c feature/shipping-fee
+printf '\nexport const shippingFee = (total: number) => (total >= 5000 ? 0 : 500);\n' >> frontend/src/quantity.ts
+
+# レポートを作る
+cd frontend && npm ci
+npm run lint && npm run arch && npm test
+npx stryker run --mutate "$(qm mutation-targets --base main --project frontend)"
+
+# 判定する
+cd .. && qm check --base main --html /tmp/report.html
+```
+
+ブランチカバレッジとミューテーションスコアが 0% で不合格になります。`/tmp/report.html` をブラウザーで開くと、承認者向けのレポートを見られます。
+
+次に `frontend/src/quantity.spec.ts` へテストを足し、レポートの作成と判定をやり直すと、合格に変わります。
+
+```ts
+import { shippingFee } from './quantity';
+
+test('5000円以上は送料無料', () => {
+  expect(shippingFee(5000)).toBe(0);
+  expect(shippingFee(4999)).toBe(500);
+});
+```
+
+### 3. 自分のアプリに入れる
+
+最初は、カバレッジとテスト弱体化の 2 つだけで始めるのが簡単です。
+
+**テストがレポートを出すようにします。** Vitest は `coverage.reporter` に `json` を加え、`coverage.include` を設定します。Maven は JaCoCo の `report` ゴールを動かします。書き方は、サンプルの [vite.config.ts](examples/sample-app/frontend/vite.config.ts) と [pom.xml](examples/sample-app/backend/pom.xml) にあります。
+
+**レポートと依存パッケージを `.gitignore` に入れます。** 入れないと、`node_modules` の中身まで変更したファイルとして数えます。
+
+**リポジトリのルートに `quality-meter.yml` を置きます。** `root` はリポジトリのルートから、`coverage` と `tests` は `root` から見たパスです。
+
+```yaml
+version: 1
+projects:
+  frontend:
+    root: frontend
+    coverage: { format: vitest-json, path: coverage/coverage-final.json }
+    tests: ["src/**/*.spec.ts"]
+  backend:
+    root: backend
+    coverage: { format: jacoco-xml, path: target/site/jacoco/jacoco.xml }
+    tests: ["src/test/java/**"]
+gates:
+  branchCoverage: { min: 80 }
+  testWeakening: { maxUnexplained: 0 }
+# 測る意味がないファイル
+exclude: ["**/*.config.ts", "frontend/src/main.ts"]
+```
+
+**テストを実行してから判定します。** `--base` には、比べる元のブランチかコミットを書きます。
+
+```bash
+(cd frontend && npx vitest run --coverage)
+(cd backend && mvn test)
+qm check --base origin/main
+```
+
+### 4. pull request ごとに動かす
+
+`.github/workflows/quality.yml` の例です。結果はジョブの要約に出て、承認者向けのレポートもそこから開けます。
+
+```yaml
+name: quality
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # 比較元のコミットが必要
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - run: npm ci && npx vitest run --coverage
+        working-directory: frontend
+      - run: mvn -B -ntp test
+        working-directory: backend
+      - uses: ymiyamoto63/quality-meter@v0.1.0
+        with:
+          base: HEAD^1 # pull request の merge commit の親。先に進んだ main の変更を含めない
+          report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
+```
+
+PDF、要件の判定、推移などの指定は [GitHub Actions の詳細](#github-actions)にあります。
+
+### 5. 結果を読んで直す
+
+| 判定 | 意味 | 次にすること |
+| --- | --- | --- |
+| 合格 | 基準を満たした | なし |
+| 不合格 | 基準を満たさない | 「該当箇所」のファイルと行を見て、下のとおりに直す |
+| 測定不能(不合格) | レポートがない、読めない、ソースより古い、変更したファイルを含まない | テストや解析を実行し直し、`quality-meter.yml` のパスを確かめる |
+| 対象なし | 調べる変更がないか、レポートを設定していない | なし。理由の欄で確かめられる |
+
+不合格のときの直し方です。
+
+- **ブランチカバレッジ:** 示された行を実行するテストを足します。
+- **ミューテーションスコア:** 示された変異(わざと入れた誤り)で失敗するように、テストの検証を足します。
+- **静的解析、アーキテクチャ規則:** 新しく増えた指摘や違反を直します。
+- **テスト弱体化:** 消したり緩めたりしたテストを戻します。
+- **正当な理由がある場合:** 人の承認を記録して[例外](#例外)にします。ブランチカバレッジには使えません。
+
+「期待値が変わったテスト」と「確認してほしい変更」は、合否に数えません。人が見て確かめてください。
+
 終了コードは、合格が 0、不合格が 1、設定や実行の誤りが 2 です。
+
+### 6. 判定を増やす
+
+慣れてきたら、必要なものを足します。すべてを使った設定の例は [examples/sample-app/quality-meter.yml](examples/sample-app/quality-meter.yml) にあります。
+
+| したいこと | 設定 | 説明 |
+| --- | --- | --- |
+| 静的解析の新しい指摘を止める | `sarif` と `gates.staticAnalysis` | [対象アプリ側の準備](#対象アプリ側の準備) |
+| 設計の規則への新しい違反を止める | `architecture` と `gates.architecture` | [アーキテクチャ規則](#アーキテクチャ規則) |
+| テストが誤りを見つけられるかを測る | `mutation` と `gates.mutationScore` | [ミューテーションスコア](#ミューテーションスコア) |
+| 要件が E2E テストで確かめられているかを測る | `requirements` と `gates.requirements` | [要件充足率](#要件充足率) |
+| 品質の推移を見る | `trends` | [推移を見る指標](#推移を見る指標) |
+| 重要な処理をどこまで証明したかを見る | `verification` | [形式検証の網羅性](#形式検証の網羅性) |
+
+静的解析の指摘やアーキテクチャ規則の違反がすでにあるアプリでは、最初に `qm baseline` を実行し、できた `quality-meter-baseline.json` をコミットします。以後は、記録にないものだけを新規と数えます。
+
+### コマンドの一覧
+
+対象アプリのリポジトリの中で実行します。すべての引数は `qm --help` で見られます。
+
+| コマンド | すること |
+| --- | --- |
+| `qm check --base <比較元>` | 変更を判定する |
+| `qm requirements --base <比較元>` | 全 E2E テストの結果から、要件充足率を判定する |
+| `qm mutation-targets --base <比較元> --project <名前>` | ミューテーションテストの対象を、変更したソースに絞って出す |
+| `qm baseline` | いまある指摘と違反を、既存のものとして記録する |
+| `qm browser-coverage --input <記録> --project <名前> --output <出力先>` | E2E テストがブラウザーで実行した記録を、カバレッジに変える |
+| `qm deployments` | GitHub Actions からデプロイの記録を集める |
+| `qm record --history <記録>` | 推移の指標を測り、記録に 1 件加える |
+| `qm trends --history <記録>` | 推移を出す |
+| `qm prove --classpath <クラス> --output <出力先>` | 重要な処理の証明を JBMC で実行する |
+| `qm verification` | 形式検証の網羅性を出す |
+
+`check` と `requirements` の結果は、`--json`、`--markdown`、`--html`、`--pdf` を付けるとファイルにも書きます。
 
 ### 承認者向けのレポート
 
 `--html` と `--pdf` を付けると、開発の手法を知らない承認者にも読めるレポートを作ります。`check` と `requirements` のどちらでも使えます。
 
 ```bash
-node <quality-meter の場所>/dist/cli.js check --base origin/main --html report.html --pdf report.pdf --title "変更の題名"
+qm check --base origin/main --html report.html --pdf report.pdf --title "変更の題名"
 ```
 
 - 総合判定、不合格の理由と次にすること、検査ごとの結果を、図と平易な言葉で示します。開発担当向けの詳細は最後にまとめます。
@@ -60,10 +233,6 @@ coverage:
 ```
 
 カバレッジは「実行したか」だけを表します。E2E テストが、実行した処理の結果まで確かめたとは限りません。
-
-静的解析の指摘やアーキテクチャ規則の違反がすでにある場合は、最初に `qm baseline` で `quality-meter-baseline.json` に記録します。以後は、記録にないものだけを新規と数えます。
-
-設定は、対象リポジトリのルートの `quality-meter.yml` に書きます。例は [examples/sample-app/quality-meter.yml](examples/sample-app/quality-meter.yml) にあります。
 
 ## 判定の規則
 
@@ -91,8 +260,6 @@ coverage:
 時間がかかるため、変更したソースに絞って実行します。何も出力されなければ、実行は不要です。
 
 ```bash
-qm() { node <quality-meter の場所>/dist/cli.js "$@"; }
-
 classes=$(qm mutation-targets --base origin/main --project backend)
 [ -z "$classes" ] || (cd backend && mvn test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses="$classes")
 
@@ -156,7 +323,7 @@ feature: ORDER
 
 ```bash
 # Playwright の screenshot と video を 'on' にして、全 E2E を実行してから
-node <quality-meter の場所>/dist/cli.js requirements --base HEAD --evidence evidence --pdf evidence.pdf
+qm requirements --base HEAD --evidence evidence --pdf evidence.pdf
 ```
 
 - `evidence/report.html`: 承認者向けのレポート。画面ショットと動画を要件ごとに見られます。
@@ -192,9 +359,9 @@ trends:
 
 ```bash
 npx jscpd --reporters json --output trends frontend/src backend/src/main/java
-node <quality-meter の場所>/dist/cli.js deployments                       # GitHub Actions の記録を gh で集める
-node <quality-meter の場所>/dist/cli.js record --history history.jsonl    # 測って 1 件加える
-node <quality-meter の場所>/dist/cli.js trends --history history.jsonl --html trends.html --pdf trends.pdf
+qm deployments                       # GitHub Actions の記録を gh で集める
+qm record --history history.jsonl    # 測って 1 件加える
+qm trends --history history.jsonl --html trends.html --pdf trends.pdf
 ```
 
 - 記録は 1 行 1 件の JSON です。測れなかった指標は、0 とせずに記録から省き、終了コードを 1 にします。過去のコミットを取り出して `record --at <日時>` で測れば、さかのぼって埋められます。
@@ -235,8 +402,8 @@ verification:
 ```bash
 sudo apt-get install jbmc
 mvn test-compile
-node <quality-meter の場所>/dist/cli.js prove --classpath backend/target/test-classes:backend/target/classes --output verification/jbmc
-node <quality-meter の場所>/dist/cli.js verification --html verification.html
+qm prove --classpath backend/target/test-classes:backend/target/classes --output verification/jbmc
+qm verification --html verification.html
 ```
 
 JBMC はコンパイル済みのクラスを読むため、Java 25 のコードをそのまま調べられます(5.95.1 で確認)。証明は、テストのフォルダーに引数を持つ static メソッドとして書きます。引数には、あり得るすべての値が入ります。
@@ -266,14 +433,7 @@ JBMC はコンパイル済みのクラスを読むため、Java 25 のコード�
 
 ### GitHub Actions
 
-レポートを作った後の手順で、このリポジトリをアクションとして呼びます。結果はジョブの要約に出ます。
-
-```yaml
-- uses: ymiyamoto63/quality-meter@v0.1.0
-  with:
-    base: HEAD^1 # pull request の merge commit の親。先に進んだ main の変更を含めない
-    report-only: true # 判定の不合格でジョブを止めない。設定や実行の誤りでは止まる
-```
+レポートを作った後の手順で、このリポジトリをアクションとして呼びます。ワークフローの例は[使い方](#4-pull-request-ごとに動かす)にあります。
 
 版は[リリースの一覧](https://github.com/ymiyamoto63/quality-meter/releases)にあります。中身が変わらないことを確実にするには、`@<コミットの SHA> # v0.1.0` のように、その版のコミットを指定します。
 
