@@ -153,8 +153,9 @@ function measureMutationScore(context: Context, project: ProjectConfig): GateRes
       if (parsed.inScope?.(relative, (pattern, f) => matcher([pattern])(f))) inScope.add(file);
     }
   }
+  const unmutated = matcher(project.mutation.flatMap((m) => m.exclude.map((e) => path.posix.join(project.root, e))));
   const missing = [...sources.keys()].filter(
-    (f) => !mutants.has(f) && !inScope.has(f) && (!f.endsWith('.java') || mustBeMutated(readFileSync(path.join(root, f), 'utf8'))),
+    (f) => !unmutated(f) && !mutants.has(f) && !inScope.has(f) && (!f.endsWith('.java') || mustBeMutated(readFileSync(path.join(root, f), 'utf8'))),
   );
   if (missing.length > 0) {
     throw new NotMeasured(

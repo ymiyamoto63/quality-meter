@@ -28,12 +28,17 @@ export interface ArchitectureSource {
   rules: string[];
 }
 
+export interface MutationSource extends Report<MutationFormat> {
+  /** ツールの設定で変異を入れない対象。レポートからは分からないため、測定漏れと区別するために書く。プロジェクトのルートからの相対パス。 */
+  exclude: string[];
+}
+
 export interface ProjectConfig {
   name: string;
   root: string;
   coverage: CoverageReport[];
   /** 分けて実行した結果をまとめて読めるよう、パスには * を使える。 */
-  mutation: Report<MutationFormat>[];
+  mutation: MutationSource[];
   /** 人が指定した重要ロジック。ミューテーションスコアの基準を高くする。 */
   critical: string[];
   /** SARIF 形式のレポート。プロジェクトのルートからの相対パス。 */
@@ -259,13 +264,18 @@ function parseProject(name: string, value: unknown): ProjectConfig {
     name,
     root: relativePath(p.root, `${at}.root`),
     coverage: reports.map((r) => parseReport(r, `${at}.coverage`, FORMATS)),
-    mutation: mutation.map((m) => parseReport(m, `${at}.mutation`, MUTATION_FORMATS)),
+    mutation: mutation.map((m) => parseMutation(m, `${at}.mutation`)),
     critical: strings(p.critical ?? [], `${at}.critical`),
     sarif: strings(p.sarif ?? [], `${at}.sarif`).map((s) => relativePath(s, `${at}.sarif`)),
     architecture: architecture.map((a) => parseArchitecture(a, `${at}.architecture`)),
     sourceRoots: strings(p.sourceRoots ?? ['src/main/java'], `${at}.sourceRoots`),
     tests: strings(p.tests ?? [], `${at}.tests`),
   };
+}
+
+function parseMutation(value: unknown, at: string): MutationSource {
+  const { exclude = [], ...report } = object(value, at, ['format', 'path', 'exclude']);
+  return { ...parseReport(report, at, MUTATION_FORMATS), exclude: strings(exclude, `${at}.exclude`) };
 }
 
 function parseArchitecture(value: unknown, at: string): ArchitectureSource {
